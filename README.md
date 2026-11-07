@@ -69,7 +69,19 @@ Unblock-File -LiteralPath "C:\Apps\Anki-TTS-Edge\Anki-TTS-Edge.exe"
 
 `Unblock-File` 仅移除 `Zone.Identifier` 来源标记，不需要关闭 Microsoft Defender 或智能应用控制，也不代表文件经过安全认证。拦截提示本身不能证明文件含有病毒，解除标记后能运行也不能证明文件安全。
 
-此方法适用于与来源标记有关的情况，不能保证解决所有智能应用控制、签名或组织策略拦截。若仍被阻止，请记录完整提示及被拦截的文件名并反馈，避免反复解锁或关闭防护。
+此方法仅适用于与来源标记有关的情况，不能解除智能应用控制的签名或信誉拦截。当前 Windows 发布包的主 EXE 未签名；即使旧版能运行，新版也可能被拦截。
+
+#### 可选：关闭智能应用控制（请先了解风险）
+
+如果提示明确来自“智能应用控制”，且你已确认文件来自本项目官方 Releases、理解并接受以下风险，可以自行选择关闭该功能。它是 Windows 安全功能，不是需要在“服务”中停止的后台服务。
+
+> **风险与恢复限制：** 关闭会移除一层针对不受信任或潜在危险程序的运行前保护，影响整台电脑，而非只放行本程序。Microsoft Defender 或 ESET 等杀毒软件不能完全替代这层保护。根据 Windows 版本及更新状态，关闭后可能无法直接重新开启，可能需要重置或重装 Windows；操作前请阅读设置页面的实际警告及下方微软说明，不要将它当作临时开关。
+
+1. 打开“设置”→“隐私和安全性”→“Windows 安全中心”→“应用和浏览器控制”。
+2. 进入“智能应用控制设置”，确认当前状态；如果已经是“关”，本次拦截另有原因，无需重复操作。
+3. 在接受上述风险后选择“关”，按系统提示确认，再尝试启动程序。
+
+保持杀毒软件的实时防护、系统更新及其他安全保护开启，不要添加整个目录的杀毒排除项。此操作不保证解决 Defender/ESET 的恶意软件检测或单位管理策略拦截；若提示包含威胁名称、文件已隔离，或设置由组织管理，请停止操作并记录完整提示及被拦截文件名，向项目维护者或设备管理员反馈。如果不愿关闭此保护，请暂不运行被拦截的发布包。
 
 参考：[Microsoft：Unblock-File](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/unblock-file?view=powershell-5.1)、[智能应用控制常见问题](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions)。
 

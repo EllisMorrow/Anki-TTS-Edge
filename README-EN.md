@@ -70,7 +70,19 @@ Alternatively, right-click the EXE → Properties → General. If an Unblock che
 
 `Unblock-File` only removes the `Zone.Identifier` origin mark. It does not require turning off Microsoft Defender or Smart App Control, and it does not certify the file as safe. A block alone does not prove malware is present; successful execution after unblocking does not prove safety either.
 
-This method may help with origin-mark-related blocks; it is not a guaranteed solution for all Smart App Control, signature, or organization policy restrictions. If the block persists, report the full warning and the blocked filename rather than repeatedly unblocking files or disabling protection.
+This method only helps with origin-mark-related blocks; it does not override Smart App Control signature or reputation checks. The main EXE in the current Windows release is unsigned, so a new version may be blocked even when an older version runs.
+
+#### Optional: turn off Smart App Control (read the risks first)
+
+If the warning specifically identifies Smart App Control, you have verified that the download came from this project's official Releases, and you accept the risks below, you may choose to turn this feature off. It is a Windows security feature, not a background service to stop in Services.
+
+> **Risks and recovery limits:** Turning it off removes a layer of protection against untrusted or potentially dangerous code across the entire PC; it does not allow only this application. Antivirus software such as Microsoft Defender or ESET does not fully replace this protection. Depending on your Windows version and update status, you may not be able to turn it back on directly and may need to reset or reinstall Windows. Read the actual warning in Settings and Microsoft's guidance below before proceeding; do not treat this as a temporary toggle.
+
+1. Open **Settings → Privacy & security → Windows Security → App & browser control**.
+2. Open **Smart App Control settings** and check its status. If it is already **Off**, another mechanism is responsible for the block; no further change is needed here.
+3. If you accept the risks above, select **Off**, confirm any Windows prompts, and try launching the application again.
+
+Keep antivirus real-time protection, Windows updates, and other security protections enabled; do not exclude entire folders from antivirus scanning. This change does not guarantee resolution of Defender/ESET malware detections or organization policy blocks. If a warning names a threat, a file is quarantined, or the setting is managed by your organization, stop and report the full warning and blocked filename to the project maintainer or device administrator. If you prefer to keep this protection enabled, do not run the blocked release package.
 
 References: [Microsoft: Unblock-File](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/unblock-file?view=powershell-5.1), [Smart App Control FAQ](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/smart-app-control-frequently-asked-questions).
 
