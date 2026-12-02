@@ -1,5 +1,20 @@
 # 更新日志 / Changelog
 
+## v2.9.12 (2026-12-02)
+
+### 🔒 数据安全与可靠性修复 / Data safety & reliability fixes
+
+- **剪贴板快照与划词保护**：划词取词改为保存与还原剪贴板全部可序列化格式（包含 `CF_DIB` / `CF_DIBV5` / `PNG` 图片、HTML、文件列表与纯文本），避免清掉剪贴板中的图片；遇到无法无损恢复的格式或终端窗口时跳过模拟 `Ctrl+C`，避免清空内容或向终端发送中断信号。修复 64 位 Windows `SendInput` 结构体尺寸、Satellite 子进程重启竞态以及剪贴板明文写入日志的问题。
+  **Clipboard preservation & selection hardening**: Selection capture now preserves and restores serializable clipboard formats including `CF_DIB` / `CF_DIBV5` / `PNG` images, HTML, file lists, and text, and skips destructive `Ctrl+C` simulation for non-restorable formats or terminal windows. Fixed the 64-bit Windows `SendInput` struct size, satellite process restart races, and plaintext clipboard logging.
+- **历史持久化一致性**：删除记录、清空历史和超出上限淘汰时，改为先原子落盘 `history.json` 索引，成功后再删除对应音频与元数据；索引保存失败时自动回滚并保留原音频。
+  **History persistence consistency**: Record removal, clear-all, and overflow eviction now persist `history.json` atomically before deleting audio and metadata files, rolling back and preserving audio on write failure.
+- **本地 Kokoro 安全与回退边界**：校验 `install_state.json` 路径必须位于受控安装目录内并限制下载仅使用 `https://`，为安装/校验/卸载增加操作锁；防护 `-` 开头文本被解析为命令行参数；取消、超时或超长文本不再触发在线 Edge 自动回退。
+  **Local Kokoro safety & fallback boundaries**: Enforce managed-directory containment for `install_state.json` paths, require `https://` downloads, serialize install/check/uninstall operations, guard leading-dash text against CLI flag parsing, and prevent fallback to online Edge on cancellation, timeout, or oversized text.
+- **音频生成、对齐与主流程稳定性**：在线音频与时间戳改为临时文件原子替换并在取消时清理残缺文件；修复 `.wav` 文件被误当时间戳 JSON 读取、Unicode 大小写扩长导致的对齐越界崩溃、无音频设备启动崩溃、离线点读状态被清空/潜在锁泄漏、默认离线音色（`sid=0`）缓存恒失效、托盘开关切换失灵与跨线程 UI 更新、缺失报错翻译键以及 HTML 清理误删不等式等问题。
+  **Audio, alignment, and runtime stability**: Use atomic writes with cancellation cleanup for online audio/timestamps; stop reading `.wav` files as timestamp JSON; fix Unicode case-expansion `IndexError` in alignment, missing-audio-device startup crashes, offline point-read identity loss and lock release safety, `sid=0` cache misses, tray restart and cross-thread UI updates, missing error translations, and math inequality stripping during HTML cleanup.
+- 新增 20 项回归测试（合计 70 项单元测试）；框架、依赖版本及用户数据格式保持不变。
+  Added 20 regression tests (70 unit tests total); framework, dependency versions, and user-data formats remain unchanged.
+
 ## v2.9.11 (2026-11-06)
 
 - **Windows 退出**：完成现有清理后解除关闭拦截并正常关闭窗口，避开 Flet 0.28.3 的销毁等待；防止重复关闭事件再次执行清理，保留关闭到托盘行为。

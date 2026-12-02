@@ -46,13 +46,17 @@ class I18nManager:
             self.current_language = 'zh'
 
     def get(self, key, *args, **kwargs):
-        """Get translation for key with optional formatting arguments."""
+        """Get translation for key with optional formatting arguments or single fallback string."""
         lang_map = self.translations.get(self.current_language, self.translations.get('zh', {}))
-        text = lang_map.get(key, key) # Return key if not found
-        try:
-            return text.format(*args, **kwargs) if args or kwargs else text
-        except (IndexError, KeyError, TypeError):
-            return text
+        if key in lang_map:
+            text = lang_map[key]
+            try:
+                return text.format(*args, **kwargs) if args or kwargs else text
+            except (IndexError, KeyError, TypeError):
+                return text
+        if len(args) == 1 and not kwargs and isinstance(args[0], str):
+            return args[0]
+        return key
 
 # Global instance for easy access
 i18n = I18nManager()

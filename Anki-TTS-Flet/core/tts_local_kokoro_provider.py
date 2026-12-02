@@ -26,6 +26,9 @@ def _guess_language(text: str) -> str:
     return "en"
 
 
+_MAX_CLI_TEXT_CHARS = 24000
+
+
 class LocalKokoroProvider(TTSProvider):
     provider_id = "local_kokoro"
 
@@ -34,12 +37,15 @@ class LocalKokoroProvider(TTSProvider):
         self._engine = LocalEngineManager(settings_manager)
         self._active_proc = None
         self._active_proc_lock = threading.Lock()
+        self._cancelled_proc_ids: set[int] = set()
 
     async def cancel_active(self, reason: str = "shutdown", wait_timeout_s: float = 2.0) -> bool:
         """Best-effort kill for the currently running Kokoro child process (if any)."""
         proc = None
         with self._active_proc_lock:
             proc = self._active_proc
+            if proc is not None:
+                self._cancelled_proc_ids.add(id(proc))
 
         if not proc or getattr(proc, "returncode", None) is not None:
             return False
@@ -67,11 +73,19 @@ class LocalKokoroProvider(TTSProvider):
         guessed = _guess_language(text or "")
         return guessed in {"zh", "en"}
 
+    @staticmethod
+    def _build_cli_text_arg(text: str) -> str:
+        """Prevent sherpa-onnx ParseOptions from treating leading '-' text as CLI flags."""
+        if text.startswith("-"):
+            return f" {text}"
+        return text
+
     def _build_output_path(self, request: SynthesisRequest, sid: int) -> str:
+        normalized_text = sanitize_text(request.text or "")
         cache_payload = json.dumps(
             {
                 "engine": self.provider_id,
-                "text": request.text or "",
+                "text": normalized_text,
                 "sid": sid,
                 # sherpa-onnx's Kokoro CLI does not expose Edge-compatible
                 # volume/pitch controls. Keep requested adjustments in the cache
@@ -91,6 +105,8 @@ class LocalKokoroProvider(TTSProvider):
         text = sanitize_text(request.text or "")
         if not text:
             return SynthesisResult(ok=False, engine=self.provider_id, error="empty_text")
+        if len(text) > _MAX_CLI_TEXT_CHARS:
+            return SynthesisResult(ok=False, engine=self.provider_id, error="kokoro_text_too_long")
 
         auto_fallback = bool(self._settings.get("local_engine_auto_fallback", True))
         if not self.supports_language(request.language_hint, text) and auto_fallback:
@@ -143,9 +159,10 @@ class LocalKokoroProvider(TTSProvider):
 
         cmd.append(f"--output-filename={out_file}")
         cmd.append(f"--sid={sid}")
-        cmd.append(text)
+        cmd.append(self._build_cli_text_arg(text))
 
         proc = None
+        was_cancelled = False
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -183,18 +200,30 @@ class LocalKokoroProvider(TTSProvider):
                     await proc.wait()
                 except Exception:
                     pass
-                return SynthesisResult(
-                    ok=False,
-                    engine=self.provider_id,
-                    error="kokoro_cancelled",
-                    metadata={"speaker_id": sid, "speaker_name": kokoro_v1_1_sid_to_name(sid) or ""},
-                )
+                raise
+        except asyncio.CancelledError:
+            raise
         except Exception as ex:
             return SynthesisResult(ok=False, engine=self.provider_id, error=str(ex))
         finally:
             with self._active_proc_lock:
+                if proc is not None:
+                    was_cancelled = id(proc) in self._cancelled_proc_ids
+                    self._cancelled_proc_ids.discard(id(proc))
                 if self._active_proc is proc:
                     self._active_proc = None
+
+        if was_cancelled:
+            return SynthesisResult(
+                ok=False,
+                engine=self.provider_id,
+                error="kokoro_cancelled",
+                metadata={
+                    "cancelled": True,
+                    "speaker_id": sid,
+                    "speaker_name": kokoro_v1_1_sid_to_name(sid) or "",
+                },
+            )
 
         rc = getattr(proc, "returncode", None)
         if rc != 0:

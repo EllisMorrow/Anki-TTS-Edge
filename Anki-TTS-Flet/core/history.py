@@ -42,6 +42,7 @@ class HistoryManager:
                     f.flush()
                     os.fsync(f.fileno())
                 os.replace(temporary_path, self.history_file)
+                return True
             except Exception:
                 try:
                     os.unlink(temporary_path)
@@ -50,41 +51,49 @@ class HistoryManager:
                 raise
         except Exception as e:
             print(f"Failed to save history: {e}")
+            return False
 
     def add_record(self, text, voice, path):
         """
         Add a new record to the history.
-        Removes oldest records if count exceeds max_audio_files.
+        Persists the updated index before deleting overflow audio files.
         """
-        self.records = [record for record in self.records if record.get("path") != path]
+        previous_records = list(self.records)
+        updated_records = [record for record in previous_records if record.get("path") != path]
         record = {
             "text": text,
             "voice": voice,
             "path": path,
             "timestamp": time.time()
         }
-        
+
         # Insert at the beginning (newest first)
-        self.records.insert(0, record)
-        
+        updated_records.insert(0, record)
+
         # Enforce limit
         try:
-             max_files = int(settings_manager.get("max_audio_files", 20))
+            max_files = int(settings_manager.get("max_audio_files", 20))
         except (ValueError, TypeError):
-             max_files = 20
+            max_files = 20
         max_files = max(1, max_files)
 
-        if len(self.records) > max_files:
-            overflow_records = self.records[max_files:]
-            self.records = self.records[:max_files]
-            for overflow_record in overflow_records:
-                self._delete_associated_files(overflow_record.get("path"))
-            
-        self.save_records()
+        overflow_records = []
+        if len(updated_records) > max_files:
+            overflow_records = updated_records[max_files:]
+            updated_records = updated_records[:max_files]
+
+        self.records = updated_records
+        if not self.save_records():
+            self.records = previous_records
+            return False
+
+        for overflow_record in overflow_records:
+            self._delete_associated_files(overflow_record.get("path"))
+        return True
 
     def remove_record(self, record):
         if not isinstance(record, dict):
-            return
+            return False
 
         target = None
         if record in self.records:
@@ -100,11 +109,18 @@ class HistoryManager:
                     target = existing
                     break
 
-        if target:
-            path = target.get("path")
-            self._delete_associated_files(path)
-            self.records.remove(target)
-            self.save_records()
+        if not target:
+            return False
+
+        previous_records = list(self.records)
+        path = target.get("path")
+        self.records = [existing for existing in previous_records if existing is not target]
+        if not self.save_records():
+            self.records = previous_records
+            return False
+
+        self._delete_associated_files(path)
+        return True
 
     def get_records(self):
         return self.records
@@ -121,19 +137,24 @@ class HistoryManager:
         }
 
     def clear_records(self):
-        print(f"DEBUG: Clearing {len(self.records)} records...")
+        previous_records = list(self.records)
+        print(f"DEBUG: Clearing {len(previous_records)} records...")
+        self.records = []
+        if not self.save_records():
+            self.records = previous_records
+            return False
+
         count = 0
-        for record in self.records:
+        for record in previous_records:
             path = record.get("path")
             if self._delete_associated_files(path):
                 count += 1
-                
+
         print(f"DEBUG: Cleared {count} tracked audio files.")
-        self.records = []
-        self.save_records()
-        
+
         # New Feature: Deep Clean Orphans
         self._deep_clean_audio_dir()
+        return True
 
     def _deep_clean_audio_dir(self):
         """Scan AUDIO_DIR and remove all app-generated files"""

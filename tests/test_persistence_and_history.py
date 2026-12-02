@@ -115,6 +115,62 @@ class PersistenceAndHistoryTests(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), '{"old": true}')
             self.assertEqual(list(target.parent.glob(".*.tmp")), [])
 
+    def test_remove_record_preserves_audio_and_state_when_save_fails(self):
+        audio_file = self.audio_dir / "keep.mp3"
+        metadata_file = self.audio_dir / "keep.timestamps.json"
+        audio_file.write_bytes(b"audio")
+        metadata_file.write_text("{}", encoding="utf-8")
+
+        manager = self.history.HistoryManager()
+        record = {"text": "hello", "voice": "v", "path": str(audio_file), "timestamp": 1}
+        manager.records = [record]
+        self.assertTrue(manager.save_records())
+
+        with mock.patch.object(self.history.os, "replace", side_effect=OSError("disk full")):
+            self.assertFalse(manager.remove_record(record))
+
+        self.assertTrue(audio_file.exists())
+        self.assertTrue(metadata_file.exists())
+        self.assertEqual(len(manager.records), 1)
+        reloaded = self.history.HistoryManager()
+        self.assertEqual(len(reloaded.records), 1)
+
+    def test_clear_records_preserves_audio_and_state_when_save_fails(self):
+        audio_file = self.audio_dir / "Anki-TTS-Edge_keep.mp3"
+        orphan_file = self.audio_dir / "Anki-TTS-Edge_orphan.mp3"
+        audio_file.write_bytes(b"audio")
+        orphan_file.write_bytes(b"orphan")
+
+        manager = self.history.HistoryManager()
+        manager.records = [{"text": "hello", "voice": "v", "path": str(audio_file), "timestamp": 1}]
+        self.assertTrue(manager.save_records())
+
+        with mock.patch.object(self.history.os, "replace", side_effect=OSError("disk full")):
+            self.assertFalse(manager.clear_records())
+
+        self.assertTrue(audio_file.exists())
+        self.assertTrue(orphan_file.exists())
+        self.assertEqual(len(manager.records), 1)
+
+    def test_add_record_overflow_preserves_audio_when_save_fails(self):
+        old_audio = self.audio_dir / "old.mp3"
+        new_audio = self.audio_dir / "new.mp3"
+        old_audio.write_bytes(b"old")
+        new_audio.write_bytes(b"new")
+
+        manager = self.history.HistoryManager()
+        manager.records = [{"text": "old", "voice": "v", "path": str(old_audio), "timestamp": 1}]
+        self.assertTrue(manager.save_records())
+
+        with mock.patch.object(self.history.settings_manager, "get", return_value=1), mock.patch.object(
+            self.history.os, "replace", side_effect=OSError("disk full")
+        ):
+            self.assertFalse(manager.add_record("new", "v", str(new_audio)))
+
+        self.assertTrue(old_audio.exists())
+        self.assertEqual(len(manager.records), 1)
+        self.assertEqual(manager.records[0]["path"], str(old_audio))
+
 
 if __name__ == "__main__":
     unittest.main()

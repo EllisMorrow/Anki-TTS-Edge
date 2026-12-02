@@ -1046,8 +1046,9 @@ class HomeView(ft.Container):
         
         import re
         import html
-        # Remove HTML tags using regex
-        cleaned = re.sub(r'<[^>]+>', '', self.text_input.value)
+        # Remove real HTML tags/comments without stripping math inequalities like "a < b and c > d".
+        cleaned = re.sub(r'<!--.*?-->', '', self.text_input.value, flags=re.DOTALL)
+        cleaned = re.sub(r'</?[a-zA-Z][^>]*>', '', cleaned)
         # Also unescape HTML entities to ensure WYSIWYG
         cleaned = html.unescape(cleaned)
         

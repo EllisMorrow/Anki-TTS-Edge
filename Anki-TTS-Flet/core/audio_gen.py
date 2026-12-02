@@ -3,12 +3,23 @@ import re
 import asyncio
 import json
 import hashlib
+import tempfile
 from core.edge_runtime import load_edge_tts
 from config.constants import AUDIO_DIR
 from utils.text import sanitize_text
 from utils.i18n import i18n
 
 from core.alignment import AlignmentEngine
+
+
+def _timestamps_path_for(audio_path: str) -> str | None:
+    """Return the companion timestamps path for an MP3 audio file, or None for other formats."""
+    if not audio_path:
+        return None
+    base, ext = os.path.splitext(audio_path)
+    if ext.lower() != ".mp3" or not base:
+        return None
+    return f"{base}.timestamps.json"
 
 
 def _has_cjk(text: str) -> bool:
@@ -39,67 +50,89 @@ def _extract_voice_locale(voice: str) -> str | None:
 async def generate_audio_with_timestamps_async(text, voice, rate, volume, pitch, output_path):
     """
     Async function to generate audio using edge_tts and capture word boundaries.
-    Returns (output_path, timestamps_data) or (None, None) on error.
+    Writes atomically via temporary files and cleans up on errors or cancellation.
     """
+    tmp_audio_path = None
+    tmp_timestamps_path = None
+    timestamps_path = _timestamps_path_for(output_path)
+
+    def _cleanup_temp_files():
+        for temp_path in (tmp_audio_path, tmp_timestamps_path):
+            if temp_path:
+                try:
+                    if os.path.exists(temp_path):
+                        os.remove(temp_path)
+                except OSError:
+                    pass
+
     try:
         edge_tts = await load_edge_tts()
         # boundary='WordBoundary' required since edge-tts 7.x changed default to SentenceBoundary
         comm = edge_tts.Communicate(text, voice, rate=rate, volume=volume, pitch=pitch, boundary="WordBoundary")
-        
+
         word_boundaries = []
         audio_chunks = []
-        
+
         async for chunk in comm.stream():
             if chunk["type"] == "audio":
                 audio_chunks.append(chunk["data"])
             elif chunk["type"] == "WordBoundary":
-                # offset and duration are in 100-nanosecond units
-                # We store them raw or simplified? AlignmentEngine handles raw logic?
-                # Let's keep consistency with original dict but no manual char mapping
                 word_boundaries.append({
                     "text": chunk["text"],
                     "offset": chunk["offset"],
                     "duration": chunk["duration"]
                 })
-        
-        # Write audio file
-        with open(output_path, "wb") as f:
-            for chunk in audio_chunks:
-                f.write(chunk)
-        
+
+        if not audio_chunks:
+            raise RuntimeError("No audio was received")
+
         # Use AlignmentEngine to generate precise mappings
         engine = AlignmentEngine()
         alignment_data = engine.align(text, word_boundaries)
-        
+
         # Create timestamps data
         timestamps_data = {
             "text": text,
             "sentences": alignment_data["sentences"],
             "words": alignment_data["words"]
         }
-        
-        # Save timestamps to JSON file
-        timestamps_path = output_path.replace(".mp3", ".timestamps.json")
-        with open(timestamps_path, "w", encoding="utf-8") as f:
-            json.dump(timestamps_data, f, ensure_ascii=False, indent=2)
-        
+
+        output_dir = os.path.dirname(os.path.abspath(output_path))
+        os.makedirs(output_dir, exist_ok=True)
+
+        # Write audio atomically via temporary file
+        audio_fd, tmp_audio_path = tempfile.mkstemp(prefix=".audio-", suffix=".tmp", dir=output_dir)
+        with os.fdopen(audio_fd, "wb") as f:
+            for chunk in audio_chunks:
+                f.write(chunk)
+            f.flush()
+            os.fsync(f.fileno())
+
+        # Write timestamps atomically via temporary file
+        if timestamps_path:
+            ts_fd, tmp_timestamps_path = tempfile.mkstemp(prefix=".timestamps-", suffix=".tmp", dir=output_dir)
+            with os.fdopen(ts_fd, "w", encoding="utf-8") as f:
+                json.dump(timestamps_data, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+
+        os.replace(tmp_audio_path, output_path)
+        tmp_audio_path = None
+        if timestamps_path and tmp_timestamps_path:
+            os.replace(tmp_timestamps_path, timestamps_path)
+            tmp_timestamps_path = None
+
         print(i18n.get("debug_edge_tts_ok", output_path))
-        print(f"DEBUG: Timestamps saved to {timestamps_path}")
-        
+        if timestamps_path:
+            print(f"DEBUG: Timestamps saved to {timestamps_path}")
+
         return output_path, timestamps_data
-        
+
+    except asyncio.CancelledError:
+        _cleanup_temp_files()
+        raise
     except Exception as e:
-        try:
-            if os.path.exists(output_path):
-                os.remove(output_path)
-        except Exception:
-            pass
-        try:
-            timestamps_path = output_path.replace(".mp3", ".timestamps.json")
-            if os.path.exists(timestamps_path):
-                os.remove(timestamps_path)
-        except Exception:
-            pass
+        _cleanup_temp_files()
         original_msg = str(e)
         msg = original_msg
 
@@ -173,8 +206,8 @@ def load_timestamps(audio_path):
     Load timestamps data from JSON file associated with an audio file.
     Returns timestamps_data dict or None if not found.
     """
-    timestamps_path = audio_path.replace(".mp3", ".timestamps.json")
-    if os.path.exists(timestamps_path):
+    timestamps_path = _timestamps_path_for(audio_path)
+    if timestamps_path and os.path.exists(timestamps_path):
         try:
             with open(timestamps_path, "r", encoding="utf-8") as f:
                 return json.load(f)

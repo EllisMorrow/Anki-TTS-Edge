@@ -26,41 +26,150 @@ def _set_clipboard_data(fmt, data):
         return
     win32clipboard.SetClipboardData(fmt, data)
 
+_GDI_OR_NON_SERIALIZABLE_FORMATS = {
+    getattr(win32con, "CF_BITMAP", 2),
+    getattr(win32con, "CF_METAFILEPICT", 3),
+    getattr(win32con, "CF_PALETTE", 9),
+    getattr(win32con, "CF_ENHMETAFILE", 14),
+    getattr(win32con, "CF_OWNERDISPLAY", 0x0080),
+    getattr(win32con, "CF_DSPTEXT", 0x0081),
+    getattr(win32con, "CF_DSPBITMAP", 0x0082),
+    getattr(win32con, "CF_DSPMETAFILEPICT", 0x0083),
+    getattr(win32con, "CF_DSPENHMETAFILE", 0x008E),
+}
+
+_VOLATILE_OLE_FORMAT_NAMES = {
+    "DataObject",
+    "Ole Private Data",
+    "Object Descriptor",
+    "Link Source",
+    "Link Source Descriptor",
+    "Embed Source",
+    "Embedded Object",
+}
+
+
+def _is_non_serializable_format(fmt):
+    if fmt in _GDI_OR_NON_SERIALIZABLE_FORMATS:
+        return True
+    if 0x0200 <= fmt <= 0x03FF:
+        return True
+    if fmt >= 0xC000:
+        try:
+            name = win32clipboard.GetClipboardFormatName(fmt)
+            if name in _VOLATILE_OLE_FORMAT_NAMES:
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _enumerate_clipboard_formats():
+    formats = []
+    if hasattr(win32clipboard, "EnumClipboardFormats"):
+        fmt = 0
+        seen = set()
+        while True:
+            fmt = win32clipboard.EnumClipboardFormats(fmt)
+            if not fmt or fmt in seen:
+                break
+            seen.add(fmt)
+            formats.append(fmt)
+        return formats
+
+    # Fallback for simplified mock backends without EnumClipboardFormats.
+    candidates = [
+        win32con.CF_UNICODETEXT,
+        win32con.CF_TEXT,
+        win32con.CF_HDROP,
+        getattr(win32con, "CF_DIBV5", 17),
+        getattr(win32con, "CF_DIB", 8),
+        getattr(win32con, "CF_BITMAP", 2),
+    ]
+    for name in ("HTML Format", "PNG", "Rich Text Format"):
+        try:
+            reg = win32clipboard.RegisterClipboardFormat(name)
+            if reg:
+                candidates.append(reg)
+        except Exception:
+            pass
+    return [fmt for fmt in candidates if win32clipboard.IsClipboardFormatAvailable(fmt)]
+
+
+def _read_serializable_format(fmt):
+    if fmt == win32con.CF_HDROP:
+        data = win32clipboard.GetClipboardData(win32con.CF_HDROP)
+        return tuple(data) if data else ()
+    data = win32clipboard.GetClipboardData(fmt)
+    if isinstance(data, bytearray):
+        return bytes(data)
+    if isinstance(data, (bytes, str)):
+        return data
+    return None
+
+
 def capture_clipboard_snapshot():
-    snapshot = {"formats": []}
-    html_format = win32clipboard.RegisterClipboardFormat("HTML Format")
+    """Capture all restorable clipboard formats, including images (DIB/DIBV5/PNG)."""
+    snapshot = {"formats": [], "complete": True, "unrestorable_formats": []}
+    cf_bitmap = getattr(win32con, "CF_BITMAP", 2)
+    cf_dib = getattr(win32con, "CF_DIB", 8)
+    cf_dibv5 = getattr(win32con, "CF_DIBV5", 17)
+    cf_palette = getattr(win32con, "CF_PALETTE", 9)
+
     _open_clipboard_with_retry()
     try:
-        if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+        available_formats = _enumerate_clipboard_formats()
+        captured_formats = set()
+        has_bitmap = cf_bitmap in available_formats or win32clipboard.IsClipboardFormatAvailable(cf_bitmap)
+
+        for fmt in available_formats:
+            if _is_non_serializable_format(fmt):
+                # CF_BITMAP / CF_PALETTE are handled via synthesized CF_DIB/CF_DIBV5 below.
+                if fmt not in (cf_bitmap, cf_palette):
+                    snapshot["unrestorable_formats"].append(fmt)
+                continue
             try:
-                snapshot["formats"].append((win32con.CF_UNICODETEXT, win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)))
+                data = _read_serializable_format(fmt)
             except Exception:
-                pass
-        if win32clipboard.IsClipboardFormatAvailable(win32con.CF_TEXT):
-            try:
-                snapshot["formats"].append((win32con.CF_TEXT, win32clipboard.GetClipboardData(win32con.CF_TEXT)))
-            except Exception:
-                pass
-        if win32clipboard.IsClipboardFormatAvailable(win32con.CF_HDROP):
-            try:
-                snapshot["formats"].append((win32con.CF_HDROP, tuple(win32clipboard.GetClipboardData(win32con.CF_HDROP))))
-            except Exception:
-                pass
-        if html_format and win32clipboard.IsClipboardFormatAvailable(html_format):
-            try:
-                snapshot["formats"].append((html_format, win32clipboard.GetClipboardData(html_format)))
-            except Exception:
-                pass
+                data = None
+            if data is not None:
+                snapshot["formats"].append((fmt, data))
+                captured_formats.add(fmt)
+
+        # If clipboard has a GDI bitmap (e.g. screenshot), ensure DIB bytes are captured
+        # so Windows re-synthesizes CF_BITMAP on restore.
+        if has_bitmap and cf_dib not in captured_formats and cf_dibv5 not in captured_formats:
+            bitmap_saved = False
+            for dib_fmt in (cf_dibv5, cf_dib):
+                if win32clipboard.IsClipboardFormatAvailable(dib_fmt):
+                    try:
+                        data = _read_serializable_format(dib_fmt)
+                    except Exception:
+                        data = None
+                    if data is not None:
+                        snapshot["formats"].append((dib_fmt, data))
+                        captured_formats.add(dib_fmt)
+                        bitmap_saved = True
+            if not bitmap_saved:
+                snapshot["unrestorable_formats"].append(cf_bitmap)
+
+        if snapshot["unrestorable_formats"]:
+            snapshot["complete"] = False
     finally:
         win32clipboard.CloseClipboard()
     return snapshot
 
 
 def restore_clipboard_snapshot(snapshot):
+    if snapshot is None:
+        return
+    formats = snapshot.get("formats", [])
+    if not snapshot.get("complete", True) and not formats:
+        return
     _open_clipboard_with_retry()
     try:
         win32clipboard.EmptyClipboard()
-        for fmt, data in (snapshot or {}).get("formats", []):
+        for fmt, data in formats:
             try:
                 _set_clipboard_data(fmt, data)
             except Exception:

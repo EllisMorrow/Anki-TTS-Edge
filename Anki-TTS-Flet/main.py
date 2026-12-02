@@ -511,8 +511,59 @@ async def main(page: ft.Page):
     # 4. Main Layout
     page.add(main_layout)
     
-    # Initialize Pygame Mixer early (fast operation)
-    pygame.mixer.init()
+    # Initialize Pygame Mixer safely so missing audio hardware never crashes startup
+    audio_mixer_state = {"ready": False, "error": ""}
+
+    def ensure_audio_mixer(retry: bool = False) -> bool:
+        if pygame.mixer.get_init():
+            audio_mixer_state["ready"] = True
+            return True
+        if audio_mixer_state["ready"] and not retry:
+            return False
+        try:
+            pygame.mixer.init()
+            audio_mixer_state["ready"] = True
+            audio_mixer_state["error"] = ""
+            return True
+        except Exception as ex:
+            audio_mixer_state["ready"] = False
+            audio_mixer_state["error"] = str(ex)
+            print(f"DEBUG: pygame.mixer.init failed: {ex}")
+            return False
+
+    def is_mixer_busy() -> bool:
+        if not pygame.mixer.get_init():
+            return False
+        try:
+            return bool(pygame.mixer.music.get_busy())
+        except Exception:
+            return False
+
+    def safe_mixer_stop() -> None:
+        if not pygame.mixer.get_init():
+            return
+        try:
+            pygame.mixer.music.stop()
+        except Exception:
+            pass
+
+    def safe_mixer_unload() -> None:
+        if not pygame.mixer.get_init():
+            return
+        try:
+            pygame.mixer.music.unload()
+        except Exception:
+            safe_mixer_stop()
+
+    ensure_audio_mixer(retry=True)
+
+    background_tasks: set[asyncio.Task] = set()
+
+    def spawn_background_task(coro):
+        task = asyncio.create_task(coro)
+        background_tasks.add(task)
+        task.add_done_callback(background_tasks.discard)
+        return task
     
     # Show UI immediately
     if (settings_manager.get("tts_engine", "edge_online") or "edge_online") != "local_kokoro":
@@ -646,8 +697,8 @@ async def main(page: ft.Page):
 
             if edge_voice_state["loaded_from_cache"]:
                 # Warm imports off the UI thread once cached voices are visible.
-                asyncio.create_task(warm_online_runtime())
-                asyncio.create_task(background_voice_refresh())
+                spawn_background_task(warm_online_runtime())
+                spawn_background_task(background_voice_refresh())
         except Exception as e:
             home_view.set_status(f"加载语音失败: {e}", ft.Icons.ERROR_OUTLINE, ft.Colors.RED_100)
             page.update()
@@ -754,7 +805,7 @@ async def main(page: ft.Page):
                         if cmd == "ACTION":
                             text = args[0]
                             mode = args[1] if len(args) > 1 else "B"
-                            await handle_satellite_action(text, mode=mode)
+                            spawn_background_task(handle_satellite_action(text, mode=mode))
                         elif cmd == "DISMISSED":
                             if monitor_manager:
                                 monitor_manager.set_selection_overlay_active(False)
@@ -1000,12 +1051,20 @@ async def main(page: ft.Page):
         path = None
         timestamps = None
         text = None
+        identity = None
         if isinstance(e, dict):
              path = e.get("path")
              timestamps = e.get("timestamps")
              text = e.get("text")
+             identity = e.get("identity")
         
         if path and os.path.exists(path):
+            if not ensure_audio_mixer(retry=True):
+                msg = i18n.get("audio_device_unavailable")
+                home_view.set_status(msg, ft.Icons.VOLUME_OFF, ft.Colors.ORANGE_100)
+                show_message(msg, True)
+                current_audio_state["is_playing"] = False
+                return
             print(f"DEBUG: Playing Audio: {path}")
             try:
                 # Update status
@@ -1023,7 +1082,8 @@ async def main(page: ft.Page):
                 if path_changed:
                     current_audio_state["timestamps"] = None
                     current_audio_state["text"] = None
-                    # Identity is unknown when switching to an arbitrary new path (e.g. playing a history record).
+                    # Identity is unknown when switching to an arbitrary new path (e.g. playing a history record),
+                    # unless the caller explicitly provides identity (e.g. offline point-read suffix).
                     current_audio_state["engine_id"] = None
                     current_audio_state["slot"] = None
                     current_audio_state["voice"] = None
@@ -1034,6 +1094,22 @@ async def main(page: ft.Page):
                     current_audio_state["audio_text"] = None
                     current_audio_state["full_text"] = None
                     current_audio_state["click_tokens"] = None
+
+                if isinstance(identity, dict):
+                    for key in (
+                        "engine_id",
+                        "slot",
+                        "voice",
+                        "speaker_id",
+                        "rate",
+                        "volume",
+                        "pitch",
+                        "audio_text",
+                        "full_text",
+                        "click_tokens",
+                    ):
+                        if key in identity:
+                            current_audio_state[key] = identity[key]
                 
                 if timestamps:
                     current_audio_state["timestamps"] = timestamps
@@ -1096,7 +1172,7 @@ async def main(page: ft.Page):
                 current_audio_state["is_playing"] = False
     
     def handle_stop_audio(e):
-        pygame.mixer.music.stop()
+        safe_mixer_stop()
         cancel_playback_monitor()
         current_audio_state["is_playing"] = False
         current_audio_state["is_paused"] = False
@@ -1113,7 +1189,7 @@ async def main(page: ft.Page):
     async def handle_pause_resume(e):
         """Toggle play/pause state, or generate if no audio exists"""
         # Case 1: Currently playing -> pause
-        if pygame.mixer.music.get_busy():
+        if is_mixer_busy():
             pygame.mixer.music.pause()
             current_audio_state["is_paused"] = True
             home_view.btn_play_pause.selected = False
@@ -1123,6 +1199,9 @@ async def main(page: ft.Page):
         
         # Case 2: Paused -> resume
         if current_audio_state["is_paused"]:
+            if not ensure_audio_mixer(retry=True):
+                show_message(i18n.get("audio_device_unavailable"), True)
+                return
             pygame.mixer.music.unpause()
             current_audio_state["is_paused"] = False
             current_audio_state["is_playing"] = True
@@ -1186,6 +1265,8 @@ async def main(page: ft.Page):
         """Best-effort seek for pygame.mixer.music across formats/builds."""
         path = current_audio_state.get("path")
         if not path or not os.path.exists(path):
+            return False
+        if not ensure_audio_mixer(retry=True):
             return False
 
         # Try pygame's play(start=...) first.
@@ -1354,19 +1435,29 @@ async def main(page: ft.Page):
                     show_message(i18n.get("status_busy_generating"), bgcolor=ft.Colors.ORANGE_400)
                     return
 
-                slot = get_active_slot_for_quick_actions()
-                voice = get_voice_for_slot(slot)
-                rate_str, volume_str, pitch_str = _current_params_signature()
-                current_engine = settings_manager.get("tts_engine", "edge_online") or "edge_online"
-                speaker_id = get_local_sid_for_slot(slot) if current_engine == "local_kokoro" else None
-
-                home_view.set_status(
-                    i18n.get("status_point_read_generating", "点读：正在从所选位置生成..."),
-                    ft.Icons.HOURGLASS_EMPTY,
-                    ft.Colors.BLUE_100,
-                )
+                result = None
+                path = None
+                ts_payload = None
+                error = None
+                slot = "right"
+                voice = DEFAULT_VOICE
+                rate_str, volume_str, pitch_str = "+0%", "+0%", "+0Hz"
+                current_engine = "edge_online"
+                speaker_id = None
 
                 try:
+                    slot = get_active_slot_for_quick_actions()
+                    voice = get_voice_for_slot(slot)
+                    rate_str, volume_str, pitch_str = _current_params_signature()
+                    current_engine = settings_manager.get("tts_engine", "edge_online") or "edge_online"
+                    speaker_id = get_local_sid_for_slot(slot) if current_engine == "local_kokoro" else None
+
+                    home_view.set_status(
+                        i18n.get("status_point_read_generating", "点读：正在从所选位置生成..."),
+                        ft.Icons.HOURGLASS_EMPTY,
+                        ft.Colors.BLUE_100,
+                    )
+
                     try:
                         request = SynthesisRequest(
                             text=subtext,
@@ -1405,20 +1496,30 @@ async def main(page: ft.Page):
                     show_message(str(error or "unknown_error"), True)
                     return
 
-                # Update identity but do not write history/clipboard for point-read.
+                # Pass identity into handle_play_audio so path_changed doesn't clear it;
+                # do not write history/clipboard for point-read.
                 actual_engine = (result.engine if result else None) or current_engine
-                current_audio_state["engine_id"] = actual_engine
-                current_audio_state["slot"] = slot
-                current_audio_state["voice"] = voice if actual_engine == "edge_online" else None
-                current_audio_state["speaker_id"] = speaker_id if actual_engine == "local_kokoro" else None
-                current_audio_state["rate"] = rate_str
-                current_audio_state["volume"] = volume_str
-                current_audio_state["pitch"] = pitch_str
-                current_audio_state["audio_text"] = subtext
-                current_audio_state["full_text"] = full_text
-                current_audio_state["click_tokens"] = tokens
+                point_read_identity = {
+                    "engine_id": actual_engine,
+                    "slot": slot,
+                    "voice": voice if actual_engine == "edge_online" else None,
+                    "speaker_id": speaker_id if actual_engine == "local_kokoro" else None,
+                    "rate": rate_str,
+                    "volume": volume_str,
+                    "pitch": pitch_str,
+                    "audio_text": subtext,
+                    "full_text": full_text,
+                    "click_tokens": tokens,
+                }
 
-                handle_play_audio({"path": path, "timestamps": ts_payload, "text": full_text})
+                handle_play_audio(
+                    {
+                        "path": path,
+                        "timestamps": ts_payload,
+                        "text": full_text,
+                        "identity": point_read_identity,
+                    }
+                )
 
             page.run_task(_runner)
             return
@@ -1479,7 +1580,7 @@ async def main(page: ft.Page):
                     continue
                 
                 # Check if playback finished (not busy and not paused)
-                if not pygame.mixer.music.get_busy() and not current_audio_state["is_paused"]:
+                if not is_mixer_busy() and not current_audio_state["is_paused"]:
                     # Playback finished
                     current_audio_state["is_playing"] = False
                     home_view.btn_play_pause.selected = False
@@ -1671,7 +1772,8 @@ async def main(page: ft.Page):
 
         if expected_engine == "local_kokoro":
             try:
-                cached_sid = int(current_audio_state.get("speaker_id") or -1)
+                raw_cached_sid = current_audio_state.get("speaker_id")
+                cached_sid = int(raw_cached_sid) if raw_cached_sid is not None else -1
             except Exception:
                 cached_sid = -1
             try:
@@ -1763,12 +1865,13 @@ async def main(page: ft.Page):
             current_audio_state["path"] = None
             current_audio_state["timestamps"] = None
             current_audio_state["text"] = None
-        try:
-             pygame.mixer.music.unload() 
-        except Exception:
-             pygame.mixer.music.stop()
-             
-        history_manager.remove_record(record)
+        safe_mixer_unload()
+
+        if not history_manager.remove_record(record):
+            history_view.populate_history(history_manager.get_records())
+            show_message(i18n.get("history_delete_failed"), True)
+            return
+
         history_view.populate_history(history_manager.get_records())
         show_message("历史记录已删除")
 
@@ -1780,12 +1883,14 @@ async def main(page: ft.Page):
              current_audio_state["path"] = None
              current_audio_state["timestamps"] = None
              current_audio_state["text"] = None
-             try: pygame.mixer.music.unload()
-             except Exception: pass
-             try: pygame.mixer.music.stop()
-             except Exception: pass
-             
-             history_manager.clear_records() # Deletes files and clears list
+             safe_mixer_unload()
+             safe_mixer_stop()
+
+             if not history_manager.clear_records():
+                 history_view.populate_history(history_manager.get_records())
+                 page.update()
+                 show_message(i18n.get("history_clear_failed"), True)
+                 return
              print("DEBUG: Manager cleared.")
              
              # Force UI Refresh
@@ -1844,10 +1949,13 @@ async def main(page: ft.Page):
     monitor_manager.start_monitors() 
 
     # Tray Logic
+    async def hide_main_window():
+        page.window.visible = False
+        page.update()
+
     def on_tray_show_hide():
         if page.window.visible:
-            page.window.visible = False
-            page.update()
+            page.run_task(hide_main_window)
             return
         page.run_task(restore_main_window)
         
@@ -1933,14 +2041,8 @@ async def main(page: ft.Page):
             # Engine switch should stop playback and clear current audio cache,
             # otherwise users may mistake the last-generated audio as "still using the old engine".
             if old_engine != new_engine:
-                try:
-                    pygame.mixer.music.stop()
-                except Exception:
-                    pass
-                try:
-                    pygame.mixer.music.unload()
-                except Exception:
-                    pass
+                safe_mixer_stop()
+                safe_mixer_unload()
                 cancel_playback_monitor()
                 current_audio_state.update(
                     {
@@ -1980,8 +2082,6 @@ async def main(page: ft.Page):
 
             if new_engine == "local_kokoro" and not settings_manager.get("local_engine_ready", False):
                 show_message("离线引擎未安装或未校验，请在设置页点击“自动下载并安装”或“重新校验”。", True)
-            if new_engine == "edge_online" and not (edge_voice_state.get("current") or []):
-                page.run_task(load_initial_voices)
 
         refresh_local_engine_status_ui()
         

@@ -75,7 +75,16 @@ class AlignmentEngine:
                 b_to_word_idx.append(len(clean_boundaries) - 1)
         
         sequence_b = "".join(tts_text_builder).lower()
-        sequence_a = original_text.lower()
+        # Map every lowercased character in sequence_a back to its original_text index
+        # because Unicode lowercasing (e.g. U+0130 'İ') can expand one char into multiple.
+        a_chars = []
+        a_to_orig_idx = []
+        for orig_idx, ch in enumerate(original_text):
+            lowered = ch.lower()
+            for lch in lowered:
+                a_chars.append(lch)
+                a_to_orig_idx.append(orig_idx)
+        sequence_a = "".join(a_chars)
         
         # 2. Global Alignment (Diff)
         matcher = difflib.SequenceMatcher(None, sequence_a, sequence_b)
@@ -89,8 +98,10 @@ class AlignmentEngine:
                 # Direct match: A[i] maps to B[j] -> word_idx
                 for k in range(i2 - i1):
                     # Safety check
-                    if j1 + k < len(b_to_word_idx):
-                        char_map[i1 + k] = b_to_word_idx[j1 + k]
+                    if i1 + k < len(a_to_orig_idx) and j1 + k < len(b_to_word_idx):
+                        orig_idx = a_to_orig_idx[i1 + k]
+                        if char_map[orig_idx] == -1:
+                            char_map[orig_idx] = b_to_word_idx[j1 + k]
             
             elif tag == 'replace':
                 # Mismatch (e.g. "1" -> "one")
@@ -99,12 +110,14 @@ class AlignmentEngine:
                 b_len = j2 - j1
                 
                 if b_len > 0:
-                     for k in range(a_len):
+                    for k in range(a_len):
                         # Map relative position in A block to relative position in B block
                         # Linear interpolation
                         rel_b = math.floor(k * b_len / a_len)
-                        if j1 + rel_b < len(b_to_word_idx):
-                             char_map[i1 + k] = b_to_word_idx[j1 + rel_b]
+                        if i1 + k < len(a_to_orig_idx) and j1 + rel_b < len(b_to_word_idx):
+                            orig_idx = a_to_orig_idx[i1 + k]
+                            if char_map[orig_idx] == -1:
+                                char_map[orig_idx] = b_to_word_idx[j1 + rel_b]
             
             # 'delete': A has text but B doesn't (silence/skipped). Leave as -1.
             # 'insert': B has text but A doesn't (hallucination?). Ignore.
@@ -178,86 +191,19 @@ class AlignmentEngine:
         }
 
     def _segment_sentences(self, text):
-        """
-        Segment text into logical sentences using Regex.
-        Same logic as original but decoupled.
-        """
-        sentences = []
-        # Support Chinese/English/Japanese punctuation
-        # (.) (?!) (!?) (...) (。) (！) (？) (……)
-        # Lookbehind not needed if we split keeping delimiters
-        
-        pattern = r'([。！？；!?;.…]+)'
-        
-        start = 0
-        for match in re.finditer(pattern, text):
-            end = match.end()
-            # Everything from start to end of punctuation is a chunk
-            chunk = text[start:end].strip()
-            if chunk:
-                sentences.append({
-                    "text": chunk,
-                    "start_char": start, # Approximate (trimmed)
-                    "end_char": end      # This is raw end
-                })
-            start = end
-            
-        # Remaining
-        if start < len(text):
-            chunk = text[start:].strip()
-            if chunk:
-                sentences.append({
-                    "text": chunk,
-                    "start_char": start,
-                    "end_char": len(text)
-                })
-                
-        # Refine start_char (because we stripped)
-        # Actually proper way:
+        """Segment text into logical sentences preserving exact character offsets."""
         refined_sentences = []
-        
-        # Using the split method from original code which was decent
-        # But let's write a robust iterator
-        
-        current_pos = 0
-        current_text = ""
-        sentence_start = 0
-        
-        # Re-implementing a simpler robust scan
-        # We walk char by char? No, too slow for huge text? 
-        # But text is usually < 5000 chars for TTS.
-        
-        # Let's use the finditer approach strictly
-        # We define a sentence as: Content + Punctuation
-        
-        # Split by punctuation, keep delimiter
-        parts = re.split(f'({pattern})', text) 
-        # re.split with groups returns [text, delimiter, text, delimiter...]
-        # Wait, pattern inside pattern in split?
-        # r'([。！？...]+)' is capturing group.
-        
-        # Let's iterate and merge
-        buffer_text = ""
-        buffer_start = 0
-        
-        # Actually the original parse_sentences was okay, let's adapt it to be cleaner
-        # Iterate matches of Sentences
-        
-        # Regex for "Non-punctuation followed by optional punctuation"
-        # [^Punc]+ [Punc]*
-        
         iter_pattern = r'[^。！？；!?;.…]+[。！？；!?;.…]*'
-        
+
         for match in re.finditer(iter_pattern, text):
             full_span = match.group()
-            # Skip pure whitespace matches if any
             if not full_span.strip():
                 continue
-                
+
             refined_sentences.append({
-                "text": full_span, # raw text including newline/space
+                "text": full_span,
                 "start_char": match.start(),
                 "end_char": match.end()
             })
-            
+
         return refined_sentences

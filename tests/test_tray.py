@@ -56,6 +56,37 @@ class TrayImageTests(unittest.TestCase):
                     self.assertEqual(manager.image.getpixel((0, 0)), (0, 128, 255))
                     self.assertIs(icon_class.call_args.args[1], manager.image)
 
+    @patch("core.tray.pystray.Icon")
+    def test_stop_resets_state_so_tray_can_restart_cleanly(self, icon_class):
+        import threading
+
+        instances = []
+
+        def make_icon(*args, **kwargs):
+            stop_event = threading.Event()
+            icon = type(
+                "FakeIcon",
+                (),
+                {
+                    "run": lambda self: stop_event.wait(timeout=2.0),
+                    "stop": lambda self: stop_event.set(),
+                },
+            )()
+            instances.append(icon)
+            return icon
+
+        icon_class.side_effect = make_icon
+        manager = TrayIconManager()
+        manager.start()
+        self.assertEqual(len(instances), 1)
+        manager.stop()
+        self.assertFalse(manager._setup_complete)
+        self.assertIsNone(manager.icon_instance)
+
+        manager.start()
+        self.assertEqual(len(instances), 2)
+        manager.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

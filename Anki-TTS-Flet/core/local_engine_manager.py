@@ -7,17 +7,44 @@ import re
 import shutil
 import subprocess
 import tarfile
+import tempfile
+import threading
 import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlparse
 
 from config.constants import ASSETS_DIR, DATA_DIR, ensure_directory
 
 
 class LocalEngineError(RuntimeError):
     pass
+
+
+def _require_https_url(url: str) -> str:
+    parsed = urlparse(str(url or "").strip())
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        raise LocalEngineError(f"unsafe_url:{url}")
+    return str(url).strip()
+
+
+def _write_json_atomic(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, str(path))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 @dataclass(frozen=True)
@@ -28,8 +55,9 @@ class DownloadSpec:
 
 
 def _read_text_url(url: str, timeout: float = 20.0) -> str:
+    safe_url = _require_https_url(url)
     req = urllib.request.Request(
-        url,
+        safe_url,
         headers={"User-Agent": "Anki-TTS-Edge"},
         method="GET",
     )
@@ -39,6 +67,7 @@ def _read_text_url(url: str, timeout: float = 20.0) -> str:
 
 
 def _download_file(url: str, dest_path: Path, timeout: float = 60.0) -> None:
+    safe_url = _require_https_url(url)
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
 
@@ -46,7 +75,7 @@ def _download_file(url: str, dest_path: Path, timeout: float = 60.0) -> None:
         if tmp_path.exists():
             tmp_path.unlink()
         req = urllib.request.Request(
-            url,
+            safe_url,
             headers={"User-Agent": "Anki-TTS-Edge"},
             method="GET",
         )
@@ -57,9 +86,7 @@ def _download_file(url: str, dest_path: Path, timeout: float = 60.0) -> None:
                     break
                 f.write(chunk)
 
-        if dest_path.exists():
-            dest_path.unlink()
-        tmp_path.replace(dest_path)
+        os.replace(str(tmp_path), str(dest_path))
     except Exception:
         try:
             if tmp_path.exists():
@@ -150,6 +177,7 @@ class LocalEngineManager:
 
     def __init__(self, settings_manager):
         self._settings = settings_manager
+        self._op_lock = threading.RLock()
         self.base_dir = self._resolve_base_dir()
         self.downloads_dir = self.base_dir / "downloads"
         self.runtime_dir = self.base_dir / "runtime"
@@ -198,6 +226,22 @@ class LocalEngineManager:
         ):
             raise LocalEngineError(f"path_outside_base:{path}")
         return resolved
+
+    @staticmethod
+    def _is_within_dir(root: Path, candidate: Path, *, allow_root: bool = False) -> bool:
+        try:
+            if candidate.is_symlink():
+                return False
+            root_resolved = root.resolve()
+            candidate_resolved = candidate.resolve()
+            common = Path(os.path.commonpath([str(root_resolved), str(candidate_resolved)]))
+            if os.path.normcase(str(common)) != os.path.normcase(str(root_resolved)):
+                return False
+            if not allow_root and os.path.normcase(str(candidate_resolved)) == os.path.normcase(str(root_resolved)):
+                return False
+            return True
+        except (OSError, ValueError):
+            return False
 
     def _locate_runtime_exe(self) -> Path | None:
         # The runtime package may contain multiple executables. Prefer the dedicated TTS CLI.
@@ -250,8 +294,7 @@ class LocalEngineManager:
         # The persisted copy is informational only and must never override the
         # manifest shipped with the application.
         try:
-            with open(self.manifest_path, "w", encoding="utf-8") as f:
-                json.dump(default_manifest, f, ensure_ascii=False, indent=2)
+            _write_json_atomic(self.manifest_path, default_manifest)
         except Exception:
             pass
         return default_manifest
@@ -416,47 +459,48 @@ class LocalEngineManager:
             return state
 
     def install_default(self) -> dict[str, Any]:
-        manifest = self.load_manifest()
-        variant = self._select_variant(manifest)
-        source_preference = str(self._settings.get("local_engine_download_source", "official") or "official")
+        with self._op_lock:
+            manifest = self.load_manifest()
+            variant = self._select_variant(manifest)
+            source_preference = str(self._settings.get("local_engine_download_source", "official") or "official")
 
-        runtime_spec = self._build_download_spec(variant.get("runtime") or {}, source_preference)
-        model_spec = self._build_download_spec(variant.get("model") or {}, source_preference)
+            runtime_spec = self._build_download_spec(variant.get("runtime") or {}, source_preference)
+            model_spec = self._build_download_spec(variant.get("model") or {}, source_preference)
 
-        runtime_path, runtime_sha = self._ensure_downloaded(runtime_spec)
-        model_path, model_sha = self._ensure_downloaded(model_spec)
+            runtime_path, runtime_sha = self._ensure_downloaded(runtime_spec)
+            model_path, model_sha = self._ensure_downloaded(model_spec)
 
-        # Prepare clean install directories after downloads succeeded.
-        self._clear_dir(self.model_root_dir)
-        self._clear_dir(self.cache_dir)
+            # Prepare clean install directories after downloads succeeded.
+            self._clear_dir(self.model_root_dir)
+            self._clear_dir(self.cache_dir)
 
-        runtime_exe = self._install_runtime_asset(runtime_path, runtime_spec.asset_name)
+            runtime_exe = self._install_runtime_asset(runtime_path, runtime_spec.asset_name)
 
-        # Extract model archive to model root (safe extraction).
-        _safe_extract_tar_bz2(model_path, self.model_root_dir)
+            # Extract model archive to model root (safe extraction).
+            _safe_extract_tar_bz2(model_path, self.model_root_dir)
 
-        model_dir = self._locate_kokoro_model_dir()
-        if not model_dir:
-            raise LocalEngineError("model_extract_failed")
+            model_dir = self._locate_kokoro_model_dir()
+            if not model_dir:
+                raise LocalEngineError("model_extract_failed")
 
-        install_state = {
-            "variant_id": str(variant.get("id") or ""),
-            "installed_at": time.time(),
-            "runtime": {
-                "asset_name": runtime_spec.asset_name,
-                "sha256": runtime_sha,
-                "path": str(runtime_exe),
-            },
-            "model": {
-                "asset_name": model_spec.asset_name,
-                "sha256": model_sha,
-                "model_dir": str(model_dir),
-            },
-        }
-        self._save_install_state(install_state)
+            install_state = {
+                "variant_id": str(variant.get("id") or ""),
+                "installed_at": time.time(),
+                "runtime": {
+                    "asset_name": runtime_spec.asset_name,
+                    "sha256": runtime_sha,
+                    "path": str(runtime_exe),
+                },
+                "model": {
+                    "asset_name": model_spec.asset_name,
+                    "sha256": model_sha,
+                    "model_dir": str(model_dir),
+                },
+            }
+            self._save_install_state(install_state)
 
-        health = self.healthcheck()
-        return {"ok": True, "install_state": install_state, "healthcheck": health}
+            health = self.healthcheck()
+            return {"ok": True, "install_state": install_state, "healthcheck": health}
 
     def _load_install_state(self) -> dict[str, Any]:
         if not self.install_state_path.exists():
@@ -466,15 +510,15 @@ class LocalEngineManager:
         return data if isinstance(data, dict) else {}
 
     def _save_install_state(self, state: dict[str, Any]) -> None:
-        with open(self.install_state_path, "w", encoding="utf-8") as f:
-            json.dump(state, f, ensure_ascii=False, indent=2)
+        _write_json_atomic(self.install_state_path, state)
 
     def _resolve_runtime_exe(self, install_state: dict[str, Any]) -> Path | None:
         runtime = install_state.get("runtime") if isinstance(install_state, dict) else None
         if isinstance(runtime, dict) and runtime.get("path"):
             p = Path(str(runtime["path"]))
-            if p.exists():
-                return p
+            # Never trust an install_state path outside the managed runtime directory.
+            if p.is_file() and self._is_within_dir(self.runtime_dir, p, allow_root=False):
+                return p.resolve()
         return self._locate_runtime_exe()
 
     def _locate_kokoro_model_dir(self) -> Path | None:
@@ -511,73 +555,75 @@ class LocalEngineManager:
         model = install_state.get("model") if isinstance(install_state, dict) else None
         if isinstance(model, dict) and model.get("model_dir"):
             p = Path(str(model["model_dir"]))
-            if p.exists():
-                return p
+            # Never trust a model_dir outside the managed model root directory.
+            if p.is_dir() and self._is_within_dir(self.model_root_dir, p, allow_root=True):
+                return p.resolve()
         return self._locate_kokoro_model_dir()
 
     def healthcheck(self) -> dict[str, Any]:
-        validation = self.validate_installation()
-        if not validation.get("ok"):
-            self._mark_not_ready(validation.get("error", "invalid_install"))
-            return {"ok": False, "error": validation.get("error", "invalid_install")}
+        with self._op_lock:
+            validation = self.validate_installation()
+            if not validation.get("ok"):
+                self._mark_not_ready(validation.get("error", "invalid_install"))
+                return {"ok": False, "error": validation.get("error", "invalid_install")}
 
-        runtime_exe = Path(validation["runtime_exe"])
-        model_dir = Path(validation["model_dir"])
-        model_onnx = Path(validation["model_onnx"]) if validation.get("model_onnx") else (model_dir / "model.onnx")
-        out_path = self.cache_dir / "kokoro_healthcheck.wav"
-        try:
-            if out_path.exists():
-                out_path.unlink()
-        except Exception:
-            pass
+            runtime_exe = Path(validation["runtime_exe"])
+            model_dir = Path(validation["model_dir"])
+            model_onnx = Path(validation["model_onnx"]) if validation.get("model_onnx") else (model_dir / "model.onnx")
+            out_path = self.cache_dir / "kokoro_healthcheck.wav"
+            try:
+                if out_path.exists():
+                    out_path.unlink()
+            except Exception:
+                pass
 
-        cmd = [
-            str(runtime_exe),
-            f"--kokoro-model={model_onnx}",
-            f"--kokoro-voices={model_dir / 'voices.bin'}",
-            f"--kokoro-tokens={model_dir / 'tokens.txt'}",
-        ]
+            cmd = [
+                str(runtime_exe),
+                f"--kokoro-model={model_onnx}",
+                f"--kokoro-voices={model_dir / 'voices.bin'}",
+                f"--kokoro-tokens={model_dir / 'tokens.txt'}",
+            ]
 
-        # Optional resources.
-        espeak_dir = model_dir / "espeak-ng-data"
-        if espeak_dir.exists():
-            cmd.append(f"--kokoro-data-dir={espeak_dir}")
-        lex_en = model_dir / "lexicon-us-en.txt"
-        lex_zh = model_dir / "lexicon-zh.txt"
-        if lex_en.exists() and lex_zh.exists():
-            cmd.append(f"--kokoro-lexicon={lex_en},{lex_zh}")
+            # Optional resources.
+            espeak_dir = model_dir / "espeak-ng-data"
+            if espeak_dir.exists():
+                cmd.append(f"--kokoro-data-dir={espeak_dir}")
+            lex_en = model_dir / "lexicon-us-en.txt"
+            lex_zh = model_dir / "lexicon-zh.txt"
+            if lex_en.exists() and lex_zh.exists():
+                cmd.append(f"--kokoro-lexicon={lex_en},{lex_zh}")
 
-        cmd.append(f"--output-filename={out_path}")
-        cmd.append("--sid=0")
-        cmd.append("hello world")
+            cmd.append(f"--output-filename={out_path}")
+            cmd.append("--sid=0")
+            cmd.append("hello world")
 
-        try:
-            proc = subprocess.run(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=120,
-                cwd=str(self.base_dir),
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-            )
-        except Exception as ex:
-            self._mark_not_ready(str(ex))
-            return {"ok": False, "error": str(ex)}
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=120,
+                    cwd=str(self.base_dir),
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                )
+            except Exception as ex:
+                self._mark_not_ready(str(ex))
+                return {"ok": False, "error": str(ex)}
 
-        if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or "").strip()[:2000]
-            self._mark_not_ready(f"tts_failed:{proc.returncode}:{err}")
-            return {"ok": False, "error": f"tts_failed:{proc.returncode}", "stderr": err}
+            if proc.returncode != 0:
+                err = (proc.stderr or proc.stdout or "").strip()[:2000]
+                self._mark_not_ready(f"tts_failed:{proc.returncode}:{err}")
+                return {"ok": False, "error": f"tts_failed:{proc.returncode}", "stderr": err}
 
-        if not out_path.exists() or out_path.stat().st_size < 1024:
-            self._mark_not_ready("tts_no_output")
-            return {"ok": False, "error": "tts_no_output"}
+            if not out_path.exists() or out_path.stat().st_size < 1024:
+                self._mark_not_ready("tts_no_output")
+                return {"ok": False, "error": "tts_no_output"}
 
-        self._mark_ready()
-        return {"ok": True, "output": str(out_path)}
+            self._mark_ready()
+            return {"ok": True, "output": str(out_path)}
 
     def _mark_ready(self) -> None:
         self._settings.set("local_engine_ready", True)
@@ -592,31 +638,32 @@ class LocalEngineManager:
         self._settings.save_settings()
 
     def uninstall(self) -> dict[str, Any]:
-        errors: list[str] = []
-        for p in [self.runtime_dir, self.model_root_dir, self.cache_dir, self.downloads_dir]:
-            try:
-                self._require_within_base(p)
-                if p.is_symlink():
-                    p.unlink()
-                elif p.exists():
-                    shutil.rmtree(p, ignore_errors=False)
-            except Exception as ex:
-                errors.append(f"{p.name}:{ex}")
+        with self._op_lock:
+            errors: list[str] = []
+            for p in [self.runtime_dir, self.model_root_dir, self.cache_dir, self.downloads_dir]:
+                try:
+                    self._require_within_base(p)
+                    if p.is_symlink():
+                        p.unlink()
+                    elif p.exists():
+                        shutil.rmtree(p, ignore_errors=False)
+                except Exception as ex:
+                    errors.append(f"{p.name}:{ex}")
 
-        for label, path in [("state", self.install_state_path), ("manifest", self.manifest_path)]:
-            try:
-                self._require_within_base(path)
-                if path.exists() or path.is_symlink():
-                    path.unlink()
-            except Exception as ex:
-                errors.append(f"{label}:{ex}")
+            for label, path in [("state", self.install_state_path), ("manifest", self.manifest_path)]:
+                try:
+                    self._require_within_base(path)
+                    if path.exists() or path.is_symlink():
+                        path.unlink()
+                except Exception as ex:
+                    errors.append(f"{label}:{ex}")
 
-        if errors:
-            self._mark_not_ready(";".join(errors))
-            return {"ok": False, "error": ";".join(errors)}
+            if errors:
+                self._mark_not_ready(";".join(errors))
+                return {"ok": False, "error": ";".join(errors)}
 
-        self._mark_not_ready("")
-        return {"ok": True}
+            self._mark_not_ready("")
+            return {"ok": True}
 
     def build_manual_download_instructions(self) -> dict[str, Any]:
         manifest = self.load_manifest()

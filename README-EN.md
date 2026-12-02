@@ -37,7 +37,7 @@ Supports Microsoft Edge online voices, Local Kokoro, dual voices, selection/copy
 ### Option 1: Download the Windows package (recommended)
 
 1. Open the [latest Release](https://github.com/EllisMorrow/Anki-TTS-Edge/releases/latest).
-2. Download `Anki-TTS-Edge-v2.9.11-windows-amd64.zip`.
+2. Download `Anki-TTS-Edge-v2.9.12-windows-amd64.zip`.
 3. Extract the complete ZIP, then run `Anki-TTS-Edge.exe`.
 
 > Keep the extracted folder together. Do not move only the EXE. The package includes its Python interpreter, so no separate Python installation is needed.
@@ -103,10 +103,10 @@ User settings, history, audio, and the optional offline engine are stored under:
 %APPDATA%/Anki-TTS-Edge/
 ```
 
-## What's New in v2.9.11
+## What's New in v2.9.12
 
-- Fix the multi-second Windows exit delay while preserving close-to-tray behavior and shutdown cleanup.
-- Show the interface and cached voices before loading online speech dependencies in a background thread; no framework upgrade or user-data format change.
+- **Data safety**: Selection capture now preserves clipboard images (`DIB`/`PNG`, etc.) and skips `Ctrl+C` injection in terminal windows; history deletion, clear-all, and eviction persist the index before removing audio files so failures never orphan or lose audio.
+- **Stability & security**: Fixed 64-bit `SendInput` struct sizing, local Kokoro path containment and CLI flag injection, unwanted online fallback on cancel/timeout, missing-audio-device startup crashes, offline point-read state loss, `sid=0` cache misses, Unicode alignment crashes, and tray restarts; dependency versions and user-data formats remain unchanged.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full history.
 

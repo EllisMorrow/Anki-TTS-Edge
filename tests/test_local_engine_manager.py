@@ -197,6 +197,40 @@ class ManifestAndUninstallTests(unittest.TestCase):
             self.assertTrue((outside / "keep.bin").exists())
             self.assertIn("path_outside_base", result["error"])
 
+    def test_install_state_outside_base_is_ignored_during_validation(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside_tmp:
+            manager = LocalEngineManager(FakeSettings(Path(tmp)))
+            outside_exe = Path(outside_tmp) / "evil.exe"
+            outside_exe.write_bytes(b"MZ")
+            outside_model = Path(outside_tmp) / "model"
+            outside_model.mkdir()
+            (outside_model / "model.onnx").write_bytes(b"onnx")
+            (outside_model / "voices.bin").write_bytes(b"voices")
+            (outside_model / "tokens.txt").write_text("a", encoding="utf-8")
+
+            manager.install_state_path.write_text(
+                json.dumps(
+                    {
+                        "runtime": {"path": str(outside_exe)},
+                        "model": {"model_dir": str(outside_model)},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            validation = manager.validate_installation()
+            self.assertFalse(validation["ok"])
+            self.assertEqual(validation["runtime_exe"], "")
+            self.assertEqual(validation["model_dir"], "")
+
+    def test_download_rejects_non_https_urls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "file.bin"
+            for unsafe_url in ("http://example.invalid/a", "file:///C:/Windows/win.ini", "ftp://example.invalid/a"):
+                with self.subTest(url=unsafe_url):
+                    with self.assertRaises(LocalEngineError):
+                        _download_file(unsafe_url, dest)
+
 
 if __name__ == "__main__":
     unittest.main()
