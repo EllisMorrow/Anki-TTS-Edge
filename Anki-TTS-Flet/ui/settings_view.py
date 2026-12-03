@@ -77,14 +77,18 @@ class SettingsView(ft.Container):
             on_change=self._on_theme_changed
         )
         
+        option_text_style = ft.TextStyle(size=font(14))
+        self._option_text_style = option_text_style
+
         self.language_dropdown = create_dropdown(
             value=i18n.current_language,
             options=[
-                ft.dropdownm2.Option("zh", "中文"),
-                ft.dropdownm2.Option("en", "English"),
+                ft.dropdownm2.Option("zh", "中文", text_style=option_text_style),
+                ft.dropdownm2.Option("en", "English", text_style=option_text_style),
             ],
             width=px(120),
             height=px(56),
+            item_height=px(48, minimum=48),
             text_size=font(14),
             content_padding=px(12),
             select_icon_size=px(24),
@@ -97,11 +101,14 @@ class SettingsView(ft.Container):
             keyboard_type=ft.KeyboardType.NUMBER,
             input_filter=ft.NumbersOnlyInputFilter(),
             hint_text=f"{MIN_UI_SCALE_PERCENT}-{MAX_UI_SCALE_PERCENT}",
+            hint_style=ft.TextStyle(size=font(14)),
             suffix_text="%",
+            suffix_style=ft.TextStyle(size=font(14)),
             width=px(120),
             height=px(56),
             text_size=font(14),
             content_padding=px(12),
+            cursor_width=px(2),
             on_change=self._on_ui_scale_input_changed,
             on_blur=self._on_ui_scale_changed,
             on_submit=self._on_ui_scale_changed,
@@ -120,11 +127,12 @@ class SettingsView(ft.Container):
         self.tts_engine_dropdown = create_dropdown(
             value="edge_online",
             options=[
-                ft.dropdownm2.Option("edge_online", i18n.get("tts_engine_edge_online")),
-                ft.dropdownm2.Option("local_kokoro", i18n.get("tts_engine_local_kokoro")),
+                ft.dropdownm2.Option("edge_online", i18n.get("tts_engine_edge_online"), text_style=option_text_style),
+                ft.dropdownm2.Option("local_kokoro", i18n.get("tts_engine_local_kokoro"), text_style=option_text_style),
             ],
             width=px(280),
             height=px(56),
+            item_height=px(48, minimum=48),
             text_size=font(14),
             content_padding=px(12),
             select_icon_size=px(24),
@@ -152,11 +160,12 @@ class SettingsView(ft.Container):
         self.local_engine_source_dropdown = create_dropdown(
             value="official",
             options=[
-                ft.dropdownm2.Option("official", i18n.get("local_engine_download_source_official")),
-                ft.dropdownm2.Option("mirror", i18n.get("local_engine_download_source_mirror")),
+                ft.dropdownm2.Option("official", i18n.get("local_engine_download_source_official"), text_style=option_text_style),
+                ft.dropdownm2.Option("mirror", i18n.get("local_engine_download_source_mirror"), text_style=option_text_style),
             ],
-            width=px(140),
+            width=px(260),
             height=px(56),
+            item_height=px(48, minimum=48),
             text_size=font(14),
             content_padding=px(12),
             select_icon_size=px(24),
@@ -248,28 +257,38 @@ class SettingsView(ft.Container):
         )
         
         # Window Size Controls
+        self._last_valid_window_size = (750, 850)
+        self._last_valid_max_files = 20
         self.window_width_input = ft.TextField(
             label="",
             hint_text="750",
+            hint_style=ft.TextStyle(size=font(14)),
             value="750",
             keyboard_type=ft.KeyboardType.NUMBER,
+            input_filter=ft.NumbersOnlyInputFilter(),
             width=px(100),
             height=px(56),
             text_size=font(14),
             content_padding=px(12),
-            on_blur=self._on_window_size_changed
+            cursor_width=px(2),
+            on_blur=self._on_window_size_changed,
+            on_submit=self._on_window_size_changed,
         )
         
         self.window_height_input = ft.TextField(
             label="",
             hint_text="850",
+            hint_style=ft.TextStyle(size=font(14)),
             value="850",
             keyboard_type=ft.KeyboardType.NUMBER,
+            input_filter=ft.NumbersOnlyInputFilter(),
             width=px(100),
             height=px(56),
             text_size=font(14),
             content_padding=px(12),
-            on_blur=self._on_window_size_changed
+            cursor_width=px(2),
+            on_blur=self._on_window_size_changed,
+            on_submit=self._on_window_size_changed,
         )
         
         self.reset_size_button = ft.OutlinedButton(
@@ -282,13 +301,17 @@ class SettingsView(ft.Container):
         
         self.max_files_input = ft.TextField(
             label=i18n.get("settings_max_files_label"),
+            label_style=ft.TextStyle(size=font(12)),
             value="20",
             keyboard_type=ft.KeyboardType.NUMBER,
+            input_filter=ft.NumbersOnlyInputFilter(),
             width=px(200),
             height=px(56),
             text_size=font(14),
             content_padding=px(12),
-            on_blur=self._save_settings
+            cursor_width=px(2),
+            on_blur=self._on_max_files_changed,
+            on_submit=self._on_max_files_changed,
         )
         
         self.open_data_dir_button = ft.OutlinedButton(
@@ -332,6 +355,7 @@ class SettingsView(ft.Container):
             min_lines=12,
             text_size=font(14),
             content_padding=px(12),
+            cursor_width=px(2),
         )
         self.local_engine_manual_dialog = ft.AlertDialog(
             modal=True,
@@ -349,6 +373,9 @@ class SettingsView(ft.Container):
                 ft.TextButton(text=i18n.get("local_engine_manual_close", i18n.get("dialog_cancel")), height=px(40), style=button_style, on_click=self._close_manual_dialog),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
+            title_padding=ft.padding.only(left=px(24), top=px(24), right=px(24)),
+            content_padding=ft.padding.symmetric(horizontal=px(24), vertical=px(16)),
+            actions_padding=px(8),
         )
 
         self.local_engine_uninstall_confirm = ft.AlertDialog(
@@ -360,6 +387,9 @@ class SettingsView(ft.Container):
                 ft.TextButton(text=i18n.get("dialog_confirm", "Confirm"), height=px(40), style=button_style, on_click=self._confirm_uninstall),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
+            title_padding=ft.padding.only(left=px(24), top=px(24), right=px(24)),
+            content_padding=ft.padding.symmetric(horizontal=px(24), vertical=px(16)),
+            actions_padding=px(8),
         )
         
         def setting_row(*controls):
@@ -676,17 +706,34 @@ class SettingsView(ft.Container):
         self._safe_update(self.ui_scale_input)
         self._save_settings(e)
 
+    def _normalize_max_files(self, raw_value) -> int:
+        try:
+            parsed = int(str(raw_value).strip())
+        except (TypeError, ValueError):
+            parsed = self._last_valid_max_files
+        return max(1, min(500, parsed))
+
+    def _on_max_files_changed(self, e):
+        normalized = self._normalize_max_files(self.max_files_input.value)
+        self._last_valid_max_files = normalized
+        self.max_files_input.value = str(normalized)
+        self._safe_update(self.max_files_input)
+        self._save_settings(e)
+
     def _save_settings(self, e):
         if hasattr(self, 'on_save_settings'):
             selection_dual_enabled = bool(self.selection_dual_mode_switch.value)
             selection_enabled = bool(self.selection_switch.value or selection_dual_enabled)
             dual_voice_enabled = bool(self.dual_voice_mode_switch.value or selection_dual_enabled)
+            max_files_val = self._normalize_max_files(self.max_files_input.value)
+            self._last_valid_max_files = max_files_val
+            self.max_files_input.value = str(max_files_val)
             # Collect current values
             settings = {
                 "tts_engine": self.tts_engine_dropdown.value,
                 "local_engine_auto_fallback": self.local_engine_auto_fallback_switch.value,
                 "local_engine_download_source": self.local_engine_source_dropdown.value,
-                "max_audio_files": self.max_files_input.value,
+                "max_audio_files": max_files_val,
                 "autoplay_enabled": self.autoplay_switch.value,
                 "dual_voice_mode_enabled": dual_voice_enabled,
                 "selection_dual_mode_enabled": selection_dual_enabled,
@@ -700,7 +747,9 @@ class SettingsView(ft.Container):
             self.on_save_settings(settings)
 
     def set_values(self, settings_dict):
-        self.max_files_input.value = str(settings_dict.get("max_audio_files", 20))
+        max_files_val = self._normalize_max_files(settings_dict.get("max_audio_files", 20))
+        self._last_valid_max_files = max_files_val
+        self.max_files_input.value = str(max_files_val)
         self.autoplay_switch.value = settings_dict.get("autoplay_enabled", True)
 
         self.tts_engine_dropdown.value = settings_dict.get("tts_engine", "edge_online") or "edge_online"
@@ -728,32 +777,50 @@ class SettingsView(ft.Container):
         self.ui_scale_input.value = self._ui_scale_draft
         
         # Window size
-        self.window_width_input.value = str(settings_dict.get("window_width", 750))
-        self.window_height_input.value = str(settings_dict.get("window_height", 850))
+        try:
+            win_w = max(400, min(3840, int(settings_dict.get("window_width", 750))))
+        except (TypeError, ValueError):
+            win_w = 750
+        try:
+            win_h = max(500, min(2160, int(settings_dict.get("window_height", 850))))
+        except (TypeError, ValueError):
+            win_h = 850
+        self._last_valid_window_size = (win_w, win_h)
+        self.window_width_input.value = str(win_w)
+        self.window_height_input.value = str(win_h)
         self.update_local_engine_status(settings_dict, base_dir=str(settings_dict.get("local_engine_base_dir") or ""))
         if self._is_mounted():
             self.update()
 
     def update_window_size_display(self, width, height):
         """Called from main.py when window is resized to sync the UI"""
-        self.window_width_input.value = str(int(width))
-        self.window_height_input.value = str(int(height))
+        w_int, h_int = int(width), int(height)
+        self._last_valid_window_size = (w_int, h_int)
+        self.window_width_input.value = str(w_int)
+        self.window_height_input.value = str(h_int)
         self._safe_update(self.window_width_input, self.window_height_input)
 
     def _on_window_size_changed(self, e):
         """When user changes the size input fields"""
         try:
-            new_width = int(self.window_width_input.value)
-            new_height = int(self.window_height_input.value)
-            
-            # Validate minimum size
-            new_width = max(400, new_width)
-            new_height = max(500, new_height)
-            
-            if hasattr(self, 'on_window_size_change'):
-                self.on_window_size_change(new_width, new_height)
-        except ValueError:
-            pass  # Ignore invalid input
+            new_width = int(str(self.window_width_input.value).strip())
+            new_height = int(str(self.window_height_input.value).strip())
+        except (TypeError, ValueError):
+            new_width, new_height = self._last_valid_window_size
+            self.window_width_input.value = str(new_width)
+            self.window_height_input.value = str(new_height)
+            self._safe_update(self.window_width_input, self.window_height_input)
+            return
+
+        new_width = max(400, min(3840, new_width))
+        new_height = max(500, min(2160, new_height))
+        self._last_valid_window_size = (new_width, new_height)
+        self.window_width_input.value = str(new_width)
+        self.window_height_input.value = str(new_height)
+        self._safe_update(self.window_width_input, self.window_height_input)
+
+        if hasattr(self, 'on_window_size_change'):
+            self.on_window_size_change(new_width, new_height)
 
     def _reset_window_size(self, e):
         """Reset to default 750x850"""
@@ -785,13 +852,13 @@ class SettingsView(ft.Container):
         self.local_engine_source_label_text.value = i18n.get("local_engine_download_source_label")
 
         self.tts_engine_dropdown.options = [
-            ft.dropdownm2.Option("edge_online", i18n.get("tts_engine_edge_online")),
-            ft.dropdownm2.Option("local_kokoro", i18n.get("tts_engine_local_kokoro")),
+            ft.dropdownm2.Option("edge_online", i18n.get("tts_engine_edge_online"), text_style=self._option_text_style),
+            ft.dropdownm2.Option("local_kokoro", i18n.get("tts_engine_local_kokoro"), text_style=self._option_text_style),
         ]
         self._set_switch_label(self.local_engine_auto_fallback_switch, i18n.get("local_engine_auto_fallback_label"))
         self.local_engine_source_dropdown.options = [
-            ft.dropdownm2.Option("official", i18n.get("local_engine_download_source_official")),
-            ft.dropdownm2.Option("mirror", i18n.get("local_engine_download_source_mirror")),
+            ft.dropdownm2.Option("official", i18n.get("local_engine_download_source_official"), text_style=self._option_text_style),
+            ft.dropdownm2.Option("mirror", i18n.get("local_engine_download_source_mirror"), text_style=self._option_text_style),
         ]
         self.local_engine_install_button.text = i18n.get("local_engine_install_button")
         self.local_engine_healthcheck_button.text = i18n.get("local_engine_healthcheck_button")

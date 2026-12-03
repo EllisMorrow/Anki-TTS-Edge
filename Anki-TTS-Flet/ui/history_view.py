@@ -18,14 +18,16 @@ class HistoryView(ft.Container):
         self.clear_all_button = ft.TextButton(
             text=i18n.get("history_clear_all"),
             icon=ft.Icons.DELETE_SWEEP,
+            height=px(36),
             style=ft.ButtonStyle(
                 color=ft.Colors.RED_400,
                 text_style=ft.TextStyle(size=font(14)),
                 icon_size=px(18),
-                padding=ft.padding.symmetric(horizontal=px(12), vertical=px(8)),
+                padding=ft.padding.symmetric(horizontal=px(12), vertical=px(6)),
             ),
             on_click=self._on_clear_all
         )
+        self._last_records = []
         
         # Header
         self.header = ft.Row(
@@ -84,9 +86,10 @@ class HistoryView(ft.Container):
                 print(f"DEBUG: HistoryView safe update skipped: {ex}")
         
     def populate_history(self, records):
+        self._last_records = list(records or [])
         self.history_list.controls.clear()
         
-        if not records:
+        if not self._last_records:
             self.history_list.controls.append(
                 ft.Container(
                     content=ft.Column(
@@ -112,10 +115,7 @@ class HistoryView(ft.Container):
             self._safe_update()
             return
 
-        for rec in records:
-            # Create dismissible (swipe to delete) or just list tile with action
-            # Flet's Dismissible is great for mobile, but for desktop explicit button is better.
-            
+        for rec in self._last_records:
             text_preview = rec.get("text", "")
             if len(text_preview) > 120:
                 text_preview = text_preview[:120] + "..."
@@ -128,32 +128,52 @@ class HistoryView(ft.Container):
             action_buttons = ft.Row(
                 [
                     ft.TextButton(
-                        text=i18n.get("control_play_pause", "播放/暂停"),
+                        text=i18n.get("history_rec_play", "播放"),
                         icon=ft.Icons.PLAY_ARROW,
+                        height=self.ui_scale.px(36),
                         style=ft.ButtonStyle(
-                            text_style=ft.TextStyle(size=self.ui_scale.font(14)),
+                            text_style=ft.TextStyle(size=self.ui_scale.font(13)),
                             icon_size=self.ui_scale.px(18),
                             padding=ft.padding.symmetric(
-                                horizontal=self.ui_scale.px(10), vertical=self.ui_scale.px(8)
+                                horizontal=self.ui_scale.px(8), vertical=self.ui_scale.px(6)
                             ),
                         ),
                         on_click=lambda e, r=rec: self._play_audio(r),
                     ),
+                    ft.IconButton(
+                        icon=ft.Icons.EDIT_NOTE,
+                        tooltip=i18n.get("history_rec_load", "载入到主页"),
+                        icon_size=self.ui_scale.px(18),
+                        width=self.ui_scale.px(36),
+                        height=self.ui_scale.px(36),
+                        padding=self.ui_scale.px(6),
+                        on_click=lambda e, r=rec: self._load_to_home(r),
+                    ),
+                    ft.IconButton(
+                        icon=ft.Icons.CONTENT_COPY,
+                        tooltip=i18n.get("history_rec_copy", "复制音频"),
+                        icon_size=self.ui_scale.px(18),
+                        width=self.ui_scale.px(36),
+                        height=self.ui_scale.px(36),
+                        padding=self.ui_scale.px(6),
+                        on_click=lambda e, r=rec: self._copy_audio(r),
+                    ),
                     ft.TextButton(
                         text=i18n.get("history_rec_delete", "删除"),
                         icon=ft.Icons.DELETE,
+                        height=self.ui_scale.px(36),
                         style=ft.ButtonStyle(
                             color=ft.Colors.RED_400,
-                            text_style=ft.TextStyle(size=self.ui_scale.font(14)),
+                            text_style=ft.TextStyle(size=self.ui_scale.font(13)),
                             icon_size=self.ui_scale.px(18),
                             padding=ft.padding.symmetric(
-                                horizontal=self.ui_scale.px(10), vertical=self.ui_scale.px(8)
+                                horizontal=self.ui_scale.px(8), vertical=self.ui_scale.px(6)
                             ),
                         ),
                         on_click=lambda e, r=rec: self._delete_item(r),
                     ),
                 ],
-                spacing=0,
+                spacing=self.ui_scale.px(2),
                 tight=True,
             )
 
@@ -195,12 +215,20 @@ class HistoryView(ft.Container):
 
     def _play_audio(self, record):
         print(f"DEBUG: History play clicked -> {record.get('path') if isinstance(record, dict) else record}")
-        if hasattr(self, 'on_play_audio'):
+        if hasattr(self, 'on_play_audio') and self.on_play_audio:
             self.on_play_audio(record)
+
+    def _load_to_home(self, record):
+        if hasattr(self, 'on_load_to_home') and self.on_load_to_home:
+            self.on_load_to_home(record)
+
+    def _copy_audio(self, record):
+        if hasattr(self, 'on_copy_audio') and self.on_copy_audio:
+            self.on_copy_audio(record)
 
     def _delete_item(self, record):
         print(f"DEBUG: History delete clicked -> {record.get('path') if isinstance(record, dict) else record}")
-        if hasattr(self, 'on_delete_item'):
+        if hasattr(self, 'on_delete_item') and self.on_delete_item:
             self.on_delete_item(record)
 
     def _open_dialog(self, dialog):
@@ -247,7 +275,7 @@ class HistoryView(ft.Container):
         self.confirm_dialog.content.value = i18n.get("history_clear_confirm_msg", "Delete all history?")
         self.confirm_dialog.actions[0].text = i18n.get("dialog_cancel", "Cancel")
         self.confirm_dialog.actions[1].text = i18n.get("dialog_confirm", "Yes")
-        self._safe_update()
+        self.populate_history(self._last_records)
 
     def _format_timestamp(self, value):
         if not value:

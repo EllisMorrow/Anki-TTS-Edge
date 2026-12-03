@@ -117,7 +117,7 @@ async def main(page: ft.Page):
         else ft.VisualDensity.STANDARD
     )
 
-    def scaled_control_themes():
+    def scaled_control_themes(text_color):
         # Keep the native Material geometry exactly as before at 100%.
         if ui_scale.percent == 100:
             return {}
@@ -148,7 +148,25 @@ async def main(page: ft.Page):
                 track_height=px(4),
                 thumb_size=ft.Size(px(20), px(20)),
                 padding=ft.padding.symmetric(horizontal=px(24), vertical=px(14)),
+                value_indicator_text_style=ft.TextStyle(size=font(14)),
                 year_2023=False,
+            ),
+            tooltip_theme=ft.TooltipTheme(
+                text_style=ft.TextStyle(size=font(12)),
+                padding=ft.padding.symmetric(horizontal=px(10), vertical=px(6)),
+                vertical_offset=px(16),
+            ),
+            dialog_theme=ft.DialogTheme(
+                title_text_style=ft.TextStyle(size=font(20), color=text_color),
+                content_text_style=ft.TextStyle(size=font(14), color=text_color),
+                actions_padding=px(8),
+            ),
+            snackbar_theme=ft.SnackBarTheme(
+                content_text_style=ft.TextStyle(size=font(14), color=ft.Colors.WHITE),
+            ),
+            scrollbar_theme=ft.ScrollbarTheme(
+                thickness=px(8, minimum=3),
+                radius=px(4),
             ),
         )
 
@@ -157,7 +175,7 @@ async def main(page: ft.Page):
         text_theme=create_scaled_text_theme("#1E293B"),
         icon_theme=ft.IconTheme(size=px(24)),
         visual_density=visual_density,
-        **scaled_control_themes(),
+        **scaled_control_themes("#1E293B"),
         color_scheme=create_compatible_color_scheme(
             primary="#475569",                   # Slate-600: neutral, professional
             on_primary="#FFFFFF",
@@ -176,7 +194,7 @@ async def main(page: ft.Page):
         text_theme=create_scaled_text_theme("#E2E8F0"),
         icon_theme=ft.IconTheme(size=px(24)),
         visual_density=visual_density,
-        **scaled_control_themes(),
+        **scaled_control_themes("#E2E8F0"),
         color_scheme=create_compatible_color_scheme(
             primary="#94A3B8",                    # Slate-400
             on_primary="#0F172A",                 # Slate-900
@@ -198,12 +216,19 @@ async def main(page: ft.Page):
     )
     
     
-    # Helper for Snackbar (Flet 0.21+ compatibility)
+    # Helper for Snackbar (Flet 0.28+ uses page.open instead of removed page.snack_bar)
     def show_message(msg, is_error=False, bgcolor=None):
-        color = bgcolor or (ft.Colors.RED if is_error else ft.Colors.GREEN)
-        page.snack_bar = ft.SnackBar(ft.Text(msg), bgcolor=color)
-        page.snack_bar.open = True
-        page.update()
+        color = bgcolor or (ft.Colors.RED_700 if is_error else ft.Colors.GREEN_700)
+        snack = ft.SnackBar(
+            content=ft.Text(str(msg), size=font(14), color=ft.Colors.WHITE),
+            bgcolor=color,
+        )
+        if hasattr(page, "open"):
+            page.open(snack)
+        else:
+            page.overlay.append(snack)
+            snack.open = True
+            page.update()
 
     # Helper functions removed
 
@@ -212,6 +237,35 @@ async def main(page: ft.Page):
     # Create views first so we can switch them in place.
     home_view = HomeView(page, ui_scale)
     home_view.set_favorites(settings_manager.get_voice_favorites())
+    home_view.set_language_filters(
+        settings_manager.get("language_filter_left"),
+        settings_manager.get("language_filter_right"),
+    )
+    home_view.set_params(
+        settings_manager.get("rate", 0),
+        settings_manager.get("volume", 0),
+    )
+
+    def handle_language_filter_changed(side: str, lang_value: str):
+        key = "language_filter_left" if side == "left" else "language_filter_right"
+        if settings_manager.get(key) == lang_value:
+            return
+        settings_manager.set(key, lang_value)
+        settings_manager.save_settings()
+
+    def handle_params_changed(rate_val: int, volume_val: int):
+        changed = False
+        if settings_manager.get("rate", 0) != rate_val:
+            settings_manager.set("rate", rate_val)
+            changed = True
+        if settings_manager.get("volume", 0) != volume_val:
+            settings_manager.set("volume", volume_val)
+            changed = True
+        if changed:
+            settings_manager.save_settings()
+
+    home_view.on_language_filter_changed = handle_language_filter_changed
+    home_view.on_params_changed = handle_params_changed
 
     def handle_favorite_toggled(key: str, is_favorite: bool):
         if not settings_manager.set_voice_favorite_key(key, is_favorite):
@@ -302,7 +356,7 @@ async def main(page: ft.Page):
     main_layout = ft.Column(
         [
             navigation_bar,
-            ft.Divider(height=1),
+            ft.Divider(height=px(1, minimum=1), thickness=px(1, minimum=1)),
             view_host,
         ],
         expand=True,
@@ -370,11 +424,12 @@ async def main(page: ft.Page):
             if result.get("ok"):
                 health = result.get("healthcheck") if isinstance(result, dict) else None
                 if isinstance(health, dict) and health.get("ok"):
-                    show_message("离线引擎安装完成")
+                    show_message(i18n.get("local_engine_install_ok"))
                 else:
-                    show_message(f"离线引擎安装完成，但校验失败: {(health or {}).get('error') if isinstance(health, dict) else 'unknown'}", True)
+                    err = (health or {}).get("error") if isinstance(health, dict) else "unknown"
+                    show_message(i18n.get("local_engine_install_check_failed", error=err), True)
             else:
-                show_message(f"离线引擎安装失败: {result.get('error')}", True)
+                show_message(i18n.get("local_engine_install_failed", error=result.get("error")), True)
 
         page.run_task(_task)
 
@@ -390,9 +445,9 @@ async def main(page: ft.Page):
                 refresh_local_engine_status_ui()
 
             if result.get("ok"):
-                show_message("离线引擎可用")
+                show_message(i18n.get("local_engine_healthcheck_ok"))
             else:
-                show_message(f"离线引擎不可用: {result.get('error')}", True)
+                show_message(i18n.get("local_engine_healthcheck_failed", error=result.get("error")), True)
 
         page.run_task(_task)
 
@@ -408,9 +463,9 @@ async def main(page: ft.Page):
                 refresh_local_engine_status_ui()
 
             if result.get("ok"):
-                show_message("离线引擎已卸载")
+                show_message(i18n.get("local_engine_uninstall_ok"))
             else:
-                show_message(f"离线引擎卸载失败: {result.get('error')}", True)
+                show_message(i18n.get("local_engine_uninstall_failed", error=result.get("error")), True)
 
         page.run_task(_task)
 
@@ -567,8 +622,7 @@ async def main(page: ft.Page):
     
     # Show UI immediately
     if (settings_manager.get("tts_engine", "edge_online") or "edge_online") != "local_kokoro":
-        home_view.set_status("正在加载语音列表...", ft.Icons.HOURGLASS_EMPTY, ft.Colors.BLUE_100)
-    page.splash = None
+        home_view.set_status(i18n.get("status_loading_voices"), ft.Icons.HOURGLASS_EMPTY, ft.Colors.BLUE_100)
     page.update()
 
     edge_voice_state = {"current": [], "loaded_from_cache": False}
@@ -678,7 +732,7 @@ async def main(page: ft.Page):
             if cached_voices:
                 voices = cached_voices
             else:
-                home_view.set_status("正在联网加载语音列表...", ft.Icons.HOURGLASS_EMPTY, ft.Colors.BLUE_100)
+                home_view.set_status(i18n.get("status_loading_voices_network"), ft.Icons.HOURGLASS_EMPTY, ft.Colors.BLUE_100)
                 page.update()
                 voices = await fetch_voices_from_network()
 
@@ -700,7 +754,7 @@ async def main(page: ft.Page):
                 spawn_background_task(warm_online_runtime())
                 spawn_background_task(background_voice_refresh())
         except Exception as e:
-            home_view.set_status(f"加载语音失败: {e}", ft.Icons.ERROR_OUTLINE, ft.Colors.RED_100)
+            home_view.set_status(i18n.get("status_loading_voices_failed", error=e), ft.Icons.ERROR_OUTLINE, ft.Colors.RED_100)
             page.update()
 
     page.run_task(load_initial_voices)
@@ -863,7 +917,7 @@ async def main(page: ft.Page):
             return True
         except Exception as ex:
             print(f"DEBUG: copy generated file failed: {ex}")
-            show_message(f"MP3 剪贴板写入失败: {ex}", True)
+            show_message(i18n.get("status_clipboard_copy_failed", error=ex), True)
             return False
 
     def apply_generated_audio_result(text, voice, path, timestamps=None, autoplay=None, identity=None):
@@ -871,7 +925,7 @@ async def main(page: ft.Page):
             return
 
         home_view.set_input_text(text, mark_as_generated=True)
-        home_view.set_status("音频生成成功", ft.Icons.CHECK_CIRCLE_OUTLINE, ft.Colors.GREEN_100)
+        home_view.set_status(i18n.get("status_generated_ok"), ft.Icons.CHECK_CIRCLE_OUTLINE, ft.Colors.GREEN_100)
 
         current_audio_state["path"] = path
         current_audio_state["timestamps"] = timestamps
@@ -903,103 +957,108 @@ async def main(page: ft.Page):
         if should_autoplay:
             handle_play_audio({"path": path, "timestamps": timestamps, "text": text})
 
-    async def generate_audio_for_voice(text, voice, slot="right", status_message="正在生成音频...", autoplay=None):
+    async def generate_audio_for_voice(text, voice, slot="right", status_message=None, autoplay=None):
         sanitized_text = (text or "").strip()
         if not sanitized_text:
-            home_view.set_status("请输入文本", ft.Icons.WARNING_AMBER, ft.Colors.ORANGE_100)
+            home_view.set_status(i18n.get("status_no_text_error"), ft.Icons.WARNING_AMBER, ft.Colors.ORANGE_100)
             return None, i18n.get("status_no_text_error"), None
 
         selected_voice = voice or DEFAULT_VOICE
         if not selected_voice:
-            home_view.set_status("请选择声音", ft.Icons.WARNING_AMBER, ft.Colors.ORANGE_100)
+            home_view.set_status(i18n.get("status_no_voice_error"), ft.Icons.WARNING_AMBER, ft.Colors.ORANGE_100)
             return None, i18n.get("status_no_voice_error"), None
 
+        effective_status = status_message or i18n.get("status_generating")
         async with generation_lock:
-            home_view.set_status(status_message, ft.Icons.HOURGLASS_EMPTY, ft.Colors.BLUE_100)
+            home_view.set_generating_state(True)
+            home_view.set_status(effective_status, ft.Icons.HOURGLASS_EMPTY, ft.Colors.BLUE_100)
             try:
-                engine_id = settings_manager.get("tts_engine", "edge_online") or "edge_online"
-                speaker_id = get_local_sid_for_slot(slot) if engine_id == "local_kokoro" else None
-                rate_str, volume_str, pitch_str = _current_params_signature()
-                request = SynthesisRequest(
-                    text=sanitized_text,
-                    voice=selected_voice,
-                    rate=rate_str,
-                    volume=volume_str,
-                    pitch=pitch_str,
-                    engine=engine_id,
-                    speaker_id=speaker_id,
-                )
-                timeout_s = 120.0 if request.engine == "local_kokoro" else 30.0
-                result = await asyncio.wait_for(tts_manager.synthesize(request), timeout=timeout_s)
-            except asyncio.TimeoutError:
-                result = None
-                path, error, timestamps = None, i18n.get("status_timeout_error", "Generation timed out"), None
-            except Exception as ex:
-                result = None
-                path, error, timestamps = None, str(ex), None
-            else:
-                if result and result.ok:
-                    path = result.audio_path
-                    timestamps = result.timestamps.to_dict() if result.timestamps else None
-                    error = None
-                    fallback_from = None
-                    try:
-                        fallback_from = (result.metadata or {}).get("fallback_from")
-                    except Exception:
-                        fallback_from = None
-
-                    history_voice_label = selected_voice
-                    if result.engine == "local_kokoro":
-                        sid_used = None
-                        try:
-                            sid_used = (result.metadata or {}).get("speaker_id")
-                        except Exception:
-                            sid_used = None
-                        if sid_used is None:
-                            sid_used = speaker_id
-                        speaker_name = ""
-                        try:
-                            speaker_name = (result.metadata or {}).get("speaker_name") or ""
-                        except Exception:
-                            speaker_name = ""
-                        history_voice_label = (
-                            f"Kokoro {speaker_name} (sid={sid_used})" if speaker_name else f"Kokoro sid={sid_used}"
-                        )
+                try:
+                    engine_id = settings_manager.get("tts_engine", "edge_online") or "edge_online"
+                    speaker_id = get_local_sid_for_slot(slot) if engine_id == "local_kokoro" else None
+                    rate_str, volume_str, pitch_str = _current_params_signature()
+                    request = SynthesisRequest(
+                        text=sanitized_text,
+                        voice=selected_voice,
+                        rate=rate_str,
+                        volume=volume_str,
+                        pitch=pitch_str,
+                        engine=engine_id,
+                        speaker_id=speaker_id,
+                    )
+                    timeout_s = 120.0 if request.engine == "local_kokoro" else 30.0
+                    result = await asyncio.wait_for(tts_manager.synthesize(request), timeout=timeout_s)
+                except asyncio.TimeoutError:
+                    result = None
+                    path, error, timestamps = None, i18n.get("status_timeout_error", "Generation timed out"), None
+                except Exception as ex:
+                    result = None
+                    path, error, timestamps = None, str(ex), None
                 else:
-                    path = None
-                    timestamps = None
-                    error = (result.error if result else None) or "unknown_error"
-                    fallback_from = None
-                    history_voice_label = selected_voice
+                    if result and result.ok:
+                        path = result.audio_path
+                        timestamps = result.timestamps.to_dict() if result.timestamps else None
+                        error = None
+                        fallback_from = None
+                        try:
+                            fallback_from = (result.metadata or {}).get("fallback_from")
+                        except Exception:
+                            fallback_from = None
 
-            if path:
-                actual_engine = (result.engine if result else None) or engine_id
-                identity = {
-                    "engine_id": actual_engine,
-                    "slot": slot,
-                    "voice": selected_voice if actual_engine == "edge_online" else None,
-                    "speaker_id": speaker_id if actual_engine == "local_kokoro" else None,
-                    "rate": rate_str,
-                    "volume": volume_str,
-                    "pitch": pitch_str,
-                    "audio_text": sanitized_text,
-                    "full_text": sanitized_text,
-                }
-                apply_generated_audio_result(
-                    sanitized_text,
-                    history_voice_label,
-                    path,
-                    timestamps,
-                    autoplay=autoplay,
-                    identity=identity,
-                )
-                if fallback_from:
-                    show_message("本地引擎不可用，已自动回退在线模式。")
-            else:
-                home_view.set_status(f"生成失败: {error}", ft.Icons.ERROR_OUTLINE, ft.Colors.RED_100)
-                show_message(str(error or "unknown_error"), True)
+                        history_voice_label = selected_voice
+                        if result.engine == "local_kokoro":
+                            sid_used = None
+                            try:
+                                sid_used = (result.metadata or {}).get("speaker_id")
+                            except Exception:
+                                sid_used = None
+                            if sid_used is None:
+                                sid_used = speaker_id
+                            speaker_name = ""
+                            try:
+                                speaker_name = (result.metadata or {}).get("speaker_name") or ""
+                            except Exception:
+                                speaker_name = ""
+                            history_voice_label = (
+                                f"Kokoro {speaker_name} (sid={sid_used})" if speaker_name else f"Kokoro sid={sid_used}"
+                            )
+                    else:
+                        path = None
+                        timestamps = None
+                        error = (result.error if result else None) or "unknown_error"
+                        fallback_from = None
+                        history_voice_label = selected_voice
 
-            return path, error, timestamps
+                if path:
+                    actual_engine = (result.engine if result else None) or engine_id
+                    identity = {
+                        "engine_id": actual_engine,
+                        "slot": slot,
+                        "voice": selected_voice if actual_engine == "edge_online" else None,
+                        "speaker_id": speaker_id if actual_engine == "local_kokoro" else None,
+                        "rate": rate_str,
+                        "volume": volume_str,
+                        "pitch": pitch_str,
+                        "audio_text": sanitized_text,
+                        "full_text": sanitized_text,
+                    }
+                    apply_generated_audio_result(
+                        sanitized_text,
+                        history_voice_label,
+                        path,
+                        timestamps,
+                        autoplay=autoplay,
+                        identity=identity,
+                    )
+                    if fallback_from:
+                        show_message(i18n.get("status_offline_fallback_notice"))
+                else:
+                    home_view.set_status(i18n.get("status_generation_failed", error=error), ft.Icons.ERROR_OUTLINE, ft.Colors.RED_100)
+                    show_message(str(error or "unknown_error"), True)
+
+                return path, error, timestamps
+            finally:
+                home_view.set_generating_state(False)
 
     def restart_playback_monitor():
         playback_monitor_state["run_id"] += 1
@@ -1024,7 +1083,7 @@ async def main(page: ft.Page):
         text = home_view.get_input_text()
         if not text:
             show_message(i18n.get("status_no_text_error"), True)
-            home_view.set_status("请输入文本", ft.Icons.WARNING_AMBER, ft.Colors.ORANGE_100)
+            home_view.set_status(i18n.get("status_no_text_error"), ft.Icons.WARNING_AMBER, ft.Colors.ORANGE_100)
             return
 
         await generate_audio_for_voice(text, voice, slot=slot)
@@ -1052,11 +1111,13 @@ async def main(page: ft.Page):
         timestamps = None
         text = None
         identity = None
+        update_home_overlay = True
         if isinstance(e, dict):
              path = e.get("path")
              timestamps = e.get("timestamps")
              text = e.get("text")
              identity = e.get("identity")
+             update_home_overlay = e.get("update_home_overlay", True)
         
         if path and os.path.exists(path):
             if not ensure_audio_mixer(retry=True):
@@ -1068,7 +1129,7 @@ async def main(page: ft.Page):
             print(f"DEBUG: Playing Audio: {path}")
             try:
                 # Update status
-                home_view.set_status("正在播放...", ft.Icons.PLAY_CIRCLE_OUTLINE, ft.Colors.GREEN_100)
+                home_view.set_status(i18n.get("status_playing"), ft.Icons.PLAY_CIRCLE_OUTLINE, ft.Colors.GREEN_100)
                 path_changed = current_audio_state["path"] != path
                 
                 # Update state
@@ -1121,43 +1182,47 @@ async def main(page: ft.Page):
                     current_audio_state["text"] = text
                 elif current_audio_state["timestamps"] and current_audio_state["timestamps"].get("text"):
                     current_audio_state["text"] = current_audio_state["timestamps"]["text"]
-                
-                # Set text input to read-only during playback
-                home_view.text_input.read_only = True
-                
-                # Show highlighted text if we have word timings; for offline Kokoro we show a clickable overlay
-                # based on tokenization (no real timestamps).
-                ts = current_audio_state["timestamps"]
-                if ts and ts.get("words"):
-                    current_audio_state["click_tokens"] = None
-                    home_view.show_highlighted_text(
-                        current_audio_state.get("text", ""),
-                        ts["words"]
-                    )
+
+                if update_home_overlay:
+                    # Set text input to read-only during playback on HomeView
+                    home_view.text_input.read_only = True
+
+                    # Show highlighted text if we have word timings; for offline Kokoro we show a clickable overlay
+                    # based on tokenization (no real timestamps).
+                    ts = current_audio_state["timestamps"]
+                    if ts and ts.get("words"):
+                        current_audio_state["click_tokens"] = None
+                        home_view.show_highlighted_text(
+                            current_audio_state.get("text", ""),
+                            ts["words"]
+                        )
+                    else:
+                        engine_id = current_audio_state.get("engine_id") or (settings_manager.get("tts_engine", "edge_online") or "edge_online")
+                        if engine_id == "local_kokoro":
+                            full_text = current_audio_state.get("full_text") or current_audio_state.get("text") or home_view.get_input_text() or ""
+                            tokens = build_offline_click_tokens(full_text)
+                            current_audio_state["full_text"] = full_text
+                            current_audio_state["click_tokens"] = tokens
+                            if tokens and len(tokens) <= MAX_HIGHLIGHT_WORDS:
+                                home_view.show_highlighted_text(full_text, tokens)
+                            else:
+                                # Ensure overlay hidden but keep input read-only during playback.
+                                try:
+                                    home_view.hide_highlighted_text()
+                                except Exception:
+                                    pass
+                                home_view.text_input.read_only = True
+                                home_view.set_status(
+                                    i18n.get("status_point_read_text_too_long", "正在播放...（文本过长，点读已禁用）"),
+                                    ft.Icons.PLAY_CIRCLE_OUTLINE,
+                                    ft.Colors.GREEN_100,
+                                )
+                                sync_home_controls(home_view.text_input, home_view.highlighted_text_overlay)
+
+                    sync_home_controls(home_view.text_input)
                 else:
-                    engine_id = current_audio_state.get("engine_id") or (settings_manager.get("tts_engine", "edge_online") or "edge_online")
-                    if engine_id == "local_kokoro":
-                        full_text = current_audio_state.get("full_text") or current_audio_state.get("text") or home_view.get_input_text() or ""
-                        tokens = build_offline_click_tokens(full_text)
-                        current_audio_state["full_text"] = full_text
-                        current_audio_state["click_tokens"] = tokens
-                        if tokens and len(tokens) <= MAX_HIGHLIGHT_WORDS:
-                            home_view.show_highlighted_text(full_text, tokens)
-                        else:
-                            # Ensure overlay hidden but keep input read-only during playback.
-                            try:
-                                home_view.hide_highlighted_text()
-                            except Exception:
-                                pass
-                            home_view.text_input.read_only = True
-                            home_view.set_status(
-                                i18n.get("status_point_read_text_too_long", "正在播放...（文本过长，点读已禁用）"),
-                                ft.Icons.PLAY_CIRCLE_OUTLINE,
-                                ft.Colors.GREEN_100,
-                            )
-                            sync_home_controls(home_view.text_input, home_view.highlighted_text_overlay)
-                
-                sync_home_controls(home_view.text_input)
+                    # History preview: keep the user's home draft editable and unobstructed.
+                    home_view.hide_highlighted_text()
                 
                 pygame.mixer.music.load(path)
                 pygame.mixer.music.play()
@@ -1168,7 +1233,7 @@ async def main(page: ft.Page):
                 restart_playback_monitor()
             except Exception as ex:
                 print(f"Error playing: {ex}")
-                home_view.set_status(f"播放失败: {ex}", ft.Icons.ERROR_OUTLINE, ft.Colors.RED_100)
+                home_view.set_status(i18n.get("status_play_failed", error=ex), ft.Icons.ERROR_OUTLINE, ft.Colors.RED_100)
                 current_audio_state["is_playing"] = False
     
     def handle_stop_audio(e):
@@ -1183,7 +1248,7 @@ async def main(page: ft.Page):
         home_view.btn_play_pause.selected = False
         home_view.text_input.read_only = False
         home_view.hide_highlighted_text()  # Hide highlighting
-        home_view.set_status("已停止", ft.Icons.STOP_CIRCLE_OUTLINED, ft.Colors.GREY_200)
+        home_view.set_status(i18n.get("status_stopped"), ft.Icons.STOP_CIRCLE_OUTLINED, ft.Colors.GREY_200)
         sync_home_controls(home_view.btn_play_pause, home_view.text_input)
     
     async def handle_pause_resume(e):
@@ -1193,7 +1258,7 @@ async def main(page: ft.Page):
             pygame.mixer.music.pause()
             current_audio_state["is_paused"] = True
             home_view.btn_play_pause.selected = False
-            home_view.set_status("已暂停", ft.Icons.PAUSE_CIRCLE_OUTLINE, ft.Colors.AMBER_100)
+            home_view.set_status(i18n.get("status_paused"), ft.Icons.PAUSE_CIRCLE_OUTLINE, ft.Colors.AMBER_100)
             sync_home_controls(home_view.btn_play_pause)
             return
         
@@ -1209,7 +1274,7 @@ async def main(page: ft.Page):
             current_audio_state["stop_playback_at_ms"] = None
             
             home_view.btn_play_pause.selected = True
-            home_view.set_status("正在播放...", ft.Icons.PLAY_CIRCLE_OUTLINE, ft.Colors.GREEN_100)
+            home_view.set_status(i18n.get("status_playing"), ft.Icons.PLAY_CIRCLE_OUTLINE, ft.Colors.GREEN_100)
             sync_home_controls(home_view.btn_play_pause)
             return
         
@@ -1218,7 +1283,7 @@ async def main(page: ft.Page):
         home_view.clean_text_input()
         text = home_view.get_input_text()
         if not text:
-            home_view.set_status("请输入文本", ft.Icons.WARNING_AMBER, ft.Colors.ORANGE_100)
+            home_view.set_status(i18n.get("status_no_text_error"), ft.Icons.WARNING_AMBER, ft.Colors.ORANGE_100)
             return
         
         # Check if current cached audio matches current selection/engine/params.
@@ -1226,7 +1291,7 @@ async def main(page: ft.Page):
         
         if has_valid_cache:
             # Play from cache
-            home_view.set_status("从缓存播放...", ft.Icons.PLAY_CIRCLE_OUTLINE, ft.Colors.GREEN_100)
+            home_view.set_status(i18n.get("status_playing_cache"), ft.Icons.PLAY_CIRCLE_OUTLINE, ft.Colors.GREEN_100)
             handle_play_audio({
                 "path": current_audio_state["path"], 
                 "timestamps": current_audio_state["timestamps"]
@@ -1235,7 +1300,7 @@ async def main(page: ft.Page):
             # Need to generate first
             slot = get_active_slot_for_quick_actions()
             voice = get_voice_for_slot(slot)
-            await generate_audio_for_voice(text, voice, slot=slot, status_message="正在生成音频...", autoplay=True)
+            await generate_audio_for_voice(text, voice, slot=slot, status_message=i18n.get("status_generating"), autoplay=True)
     
     def handle_replay(e):
         """Replay from beginning"""
@@ -1250,7 +1315,7 @@ async def main(page: ft.Page):
              slot = get_active_slot_for_quick_actions()
              v = get_voice_for_slot(slot, fallback_to_default=False)
              if not v:
-                 home_view.set_status("请选择声音", ft.Icons.WARNING_AMBER, ft.Colors.ORANGE_100)
+                 home_view.set_status(i18n.get("status_no_voice_error"), ft.Icons.WARNING_AMBER, ft.Colors.ORANGE_100)
                  return False
                  
              await handle_generate(e, v, slot=slot)
@@ -1296,7 +1361,7 @@ async def main(page: ft.Page):
 
         timestamps = current_audio_state.get("timestamps")
         if not timestamps or not timestamps.get("sentences"):
-            show_message("当前音频缺少时间戳，无法跳句/点读（离线模式暂不支持）。", True)
+            show_message(i18n.get("status_timestamps_missing_jump"), True)
             return
         
         sentences = timestamps["sentences"]
@@ -1314,7 +1379,7 @@ async def main(page: ft.Page):
             
         try:
             if not seek_playback_ms(target_ms):
-                show_message("跳转播放失败（seek 不支持/失败）。", True)
+                show_message(i18n.get("status_seek_failed"), True)
                 return
             
             home_view.btn_play_pause.selected = True
@@ -1345,7 +1410,7 @@ async def main(page: ft.Page):
         
         timestamps = current_audio_state.get("timestamps")
         if not timestamps or not timestamps.get("sentences"):
-            show_message("当前音频缺少时间戳，无法跳句/点读（离线模式暂不支持）。", True)
+            show_message(i18n.get("status_timestamps_missing_jump"), True)
             return
         
         sentences = timestamps["sentences"]
@@ -1394,7 +1459,7 @@ async def main(page: ft.Page):
         if not timestamps or not timestamps.get("words"):
             engine_id = current_audio_state.get("engine_id") or (settings_manager.get("tts_engine", "edge_online") or "edge_online")
             if engine_id != "local_kokoro":
-                show_message("当前音频缺少时间戳，无法点读。", True)
+                show_message(i18n.get("status_timestamps_missing_point_read"), True)
                 return
 
             # Offline point-read: re-synthesize the suffix from the clicked position and play it.
@@ -1492,7 +1557,7 @@ async def main(page: ft.Page):
                         pass
 
                 if not path:
-                    home_view.set_status(f"点读生成失败: {error}", ft.Icons.ERROR_OUTLINE, ft.Colors.RED_100)
+                    home_view.set_status(i18n.get("status_point_read_failed", error=error), ft.Icons.ERROR_OUTLINE, ft.Colors.RED_100)
                     show_message(str(error or "unknown_error"), True)
                     return
 
@@ -1541,7 +1606,7 @@ async def main(page: ft.Page):
         
         try:
             if not seek_playback_ms(word_ms):
-                show_message("点读跳转失败（seek 不支持/失败）。", True)
+                show_message(i18n.get("status_seek_failed"), True)
                 return
             
             current_audio_state["is_paused"] = False
@@ -1586,7 +1651,7 @@ async def main(page: ft.Page):
                     home_view.btn_play_pause.selected = False
                     home_view.text_input.read_only = False
                     home_view.hide_highlighted_text()  # Hide highlighting when done
-                    home_view.set_status("播放完成", ft.Icons.CHECK_CIRCLE_OUTLINE, ft.Colors.GREEN_100)
+                    home_view.set_status(i18n.get("status_playback_finished"), ft.Icons.CHECK_CIRCLE_OUTLINE, ft.Colors.GREEN_100)
                     sync_home_controls(home_view.btn_play_pause, home_view.text_input)
                     break
                 
@@ -1604,7 +1669,7 @@ async def main(page: ft.Page):
                     current_audio_state["is_paused"] = True
                     current_audio_state["stop_playback_at_ms"] = None # Clear constraint so Resume works
                     home_view.btn_play_pause.selected = False
-                    home_view.set_status("已暂停 (句末)", ft.Icons.PAUSE_CIRCLE_OUTLINE, ft.Colors.AMBER_100)
+                    home_view.set_status(i18n.get("status_paused_sentence_end"), ft.Icons.PAUSE_CIRCLE_OUTLINE, ft.Colors.AMBER_100)
                     sync_home_controls(home_view.btn_play_pause)
                     continue
                 
@@ -1657,7 +1722,7 @@ async def main(page: ft.Page):
         new_voice = payload.get("name")
         voice_side = payload.get("side") or "right"
         engine_id = settings_manager.get("tts_engine", "edge_online") or "edge_online"
-        is_dual = bool(settings_manager.get("dual_voice_mode_enabled", False))
+        active_slot = get_single_active_slot()
 
         if engine_id == "local_kokoro":
             sid = payload.get("sid")
@@ -1670,7 +1735,7 @@ async def main(page: ft.Page):
 
             key = "local_kokoro_sid_left" if voice_side == "left" else "local_kokoro_sid_right"
             current_sid = get_local_sid_for_slot(voice_side)
-            if sid_int == current_sid:
+            if sid_int == current_sid and active_slot == voice_side:
                 print(f"Selected same Kokoro sid on {voice_side}, no change.")
                 return
 
@@ -1690,7 +1755,7 @@ async def main(page: ft.Page):
         if not new_voice:
             return
         new_voice = str(new_voice).strip()
-        if new_voice == current_voice:
+        if new_voice == current_voice and active_slot == voice_side:
             print(f"Selected same voice on {voice_side}, no change.")
             return
 
@@ -1841,31 +1906,65 @@ async def main(page: ft.Page):
         page.update()
 
     # History Handlers
+    def _is_same_audio_path(path_a, path_b) -> bool:
+        if not path_a or not path_b:
+            return False
+        try:
+            return os.path.normcase(os.path.abspath(str(path_a))) == os.path.normcase(os.path.abspath(str(path_b)))
+        except Exception:
+            return str(path_a) == str(path_b)
+
     def handle_history_play(record):
         if not record:
             return
         path = record.get("path")
         if not path or not os.path.exists(path):
-            show_message("历史音频不存在，已移除该记录", True)
+            show_message(i18n.get("history_audio_missing"), True)
             history_manager.remove_record(record)
             history_view.populate_history(history_manager.get_records())
             return
-        home_view.set_input_text(record.get("text", ""), mark_as_generated=True)
+        # Preview history audio without overwriting the user's draft in HomeView.
         handle_play_audio({
             "path": path,
             "text": record.get("text"),
+            "update_home_overlay": False,
         })
+
+    def handle_history_load_to_home(record):
+        if not record:
+            return
+        home_view.set_input_text(record.get("text", ""), mark_as_generated=False)
+        set_active_view(0)
+        show_message(i18n.get("history_loaded_to_home"))
+
+    def handle_history_copy_audio(record):
+        if not record:
+            return
+        path = record.get("path")
+        if not path or not os.path.exists(path):
+            show_message(i18n.get("history_audio_missing"), True)
+            history_manager.remove_record(record)
+            history_view.populate_history(history_manager.get_records())
+            return
+        try:
+            if monitor_manager:
+                monitor_manager.suppress_clipboard(1.2)
+            copy_file_to_clipboard(path)
+            show_message(i18n.get("history_audio_copied"))
+        except Exception as ex:
+            show_message(i18n.get("status_clipboard_copy_failed", error=ex), True)
 
     def handle_history_delete(record):
         if not record:
             return
-        # Unload audio to release file lock (Windows specific)
-        if record and record.get("path") == current_audio_state.get("path"):
+        is_current_audio = _is_same_audio_path(record.get("path"), current_audio_state.get("path"))
+        # Only stop/unload playback when deleting the currently loaded audio file.
+        if is_current_audio:
             handle_stop_audio(None)
             current_audio_state["path"] = None
             current_audio_state["timestamps"] = None
             current_audio_state["text"] = None
-        safe_mixer_unload()
+            safe_mixer_unload()
 
         if not history_manager.remove_record(record):
             history_view.populate_history(history_manager.get_records())
@@ -1873,7 +1972,7 @@ async def main(page: ft.Page):
             return
 
         history_view.populate_history(history_manager.get_records())
-        show_message("历史记录已删除")
+        show_message(i18n.get("history_deleted"))
 
     def handle_history_clear():
         print("DEBUG: handle_history_clear TRIGGERED")
@@ -1898,13 +1997,15 @@ async def main(page: ft.Page):
              print(f"DEBUG: Repopulating with {len(new_records)} records")
              history_view.populate_history(new_records)
              page.update()
-             show_message("历史记录已清空")
+             show_message(i18n.get("history_cleared"))
              
         except Exception as ex:
              print(f"ERROR in handle_history_clear: {ex}")
-             show_message(f"清空历史失败: {ex}", True)
+             show_message(i18n.get("history_clear_error", error=ex), True)
 
     history_view.on_play_audio = handle_history_play
+    history_view.on_load_to_home = handle_history_load_to_home
+    history_view.on_copy_audio = handle_history_copy_audio
     history_view.on_delete_item = handle_history_delete
     history_view.on_clear_all = handle_history_clear
 
@@ -1923,6 +2024,7 @@ async def main(page: ft.Page):
         async def _runner():
             if generation_lock.locked():
                 print("DEBUG: clipboard generation ignored because generation is busy")
+                show_message(i18n.get("status_clipboard_busy_skipped"), bgcolor=ft.Colors.ORANGE_400)
                 return
             home_view.set_input_text(text)
             now = time.monotonic()
@@ -1933,7 +2035,7 @@ async def main(page: ft.Page):
             clipboard_generation_state["at"] = now
             slot = get_active_slot_for_quick_actions()
             voice = get_voice_for_slot(slot)
-            await generate_audio_for_voice(text, voice, slot=slot, status_message="正在根据复制内容生成音频...")
+            await generate_audio_for_voice(text, voice, slot=slot, status_message=i18n.get("status_generating_clipboard"))
 
         page.run_task(_runner)
 
@@ -2020,6 +2122,7 @@ async def main(page: ft.Page):
                 else ft.ThemeMode.LIGHT
             )
             refresh_navigation_styles()
+            home_view.refresh_theme()
 
         if "ui_scale_percent" in settings_dict:
             new_ui_scale_percent = normalize_ui_scale_percent(settings_dict["ui_scale_percent"])
@@ -2065,7 +2168,7 @@ async def main(page: ft.Page):
                 home_view.btn_play_pause.selected = False
                 home_view.text_input.read_only = False
                 sync_home_controls(home_view.btn_play_pause, home_view.text_input)
-                home_view.set_status("引擎已切换，请重新生成音频。", ft.Icons.INFO_OUTLINE, ft.Colors.BLUE_100)
+                home_view.set_status(i18n.get("status_engine_switched"), ft.Icons.INFO_OUTLINE, ft.Colors.BLUE_100)
 
             home_view.set_tts_engine(new_engine)
 
@@ -2081,13 +2184,21 @@ async def main(page: ft.Page):
                 home_view.set_selections(get_voice_for_slot("left"), get_voice_for_slot("right"))
 
             if new_engine == "local_kokoro" and not settings_manager.get("local_engine_ready", False):
-                show_message("离线引擎未安装或未校验，请在设置页点击“自动下载并安装”或“重新校验”。", True)
+                show_message(i18n.get("status_offline_not_ready_hint"), True)
 
         refresh_local_engine_status_ui()
         
         page.update()
 
     settings_view.on_save_settings = handle_save_settings
+
+    # Keyboard shortcut: Ctrl+Enter generates audio from HomeView
+    def handle_keyboard_event(e: ft.KeyboardEvent):
+        if getattr(e, "ctrl", False) and str(getattr(e, "key", "")).lower() == "enter":
+            if nav_state["index"] == 0:
+                page.run_task(lambda: handle_generate_b(e))
+
+    page.on_keyboard_event = handle_keyboard_event
 
     page.update()
 

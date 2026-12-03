@@ -1,5 +1,22 @@
 # 更新日志 / Changelog
 
+## v2.9.14 (2026-12-03)
+
+### ✨ 界面缩放、交互修复与体验优化 / UI scaling, interaction fixes & UX improvements
+
+- **界面缩放补齐**：补全下拉菜单展开项、提示文字、滑块数值气泡、Tooltip、确认弹窗、滚动条、分割线、按钮高度以及划词悬浮球（Tkinter 独立进程）的 `ui_scale_percent` 缩放支持，并移除主页滑块上覆盖全局缩放主题的局部主题设置。
+  **UI scaling coverage**: Extended `ui_scale_percent` scaling to dropdown menu options, hint/suffix/label text, slider value indicators, tooltips, confirmation dialogs, scrollbars, dividers, button heights, and the standalone Tkinter selection satellite, and removed the local slider theme wrapper on the Home view that overrode page-level scaling.
+- **通知、深色模式与多语言修复**：改用 Flet 0.28.3 的 `page.open(ft.SnackBar(...))` 修复全局提示不显示的问题；修复深色模式下状态栏浅色背景与朗读高亮对比度不足及切主题后列表行背景残留；补齐 45+ 条中英文词条，`HistoryView` 切语言后同步重绘已渲染记录。
+  **Notifications, dark mode & i18n fixes**: Switched `show_message()` to Flet 0.28.3's `page.open(ft.SnackBar(...))`; improved dark-mode status bar and word-highlight contrast plus live voice-row re-theming on theme switch; added 45+ bilingual translation keys and refreshed rendered history rows on language switch.
+- **主页、历史与剪贴板交互修复**：修复历史试听覆盖主页草稿的问题（新增「载入到主页」与「复制音频」按钮）；删除无关历史记录不再打断当前音频播放；剪贴板自动生成遇并发占用时改为明确提示未处理；修复单语音模式点击另一列已选语音无法切换活动列、离线模式收起文本框复活在线筛选行以及矮窗口展开滚动冲突。
+  **Home, history & clipboard interaction fixes**: Preserved Home drafts during history preview (adding dedicated Load-to-Home and Copy-Audio buttons); deleting unrelated history entries no longer interrupts current playback; clipboard auto-generation now notifies when skipped due to an active generation; fixed single-voice slot switching on already-selected voices, offline collapse reviving online filters, and compact-height expand/scroll conflicts.
+- **悬浮球多屏定位与定时器修复**：跟踪并取消悬浮球旧定时器，防止迟到回调误隐藏新弹出的悬浮球；增加 Windows 虚拟多屏边界裁剪，并使用 Tk `+X+Y` 左上角锚点（如 `+-500+-100`）修复左侧/上方副屏负坐标偏移错误。
+  **Satellite multi-monitor positioning & timer fixes**: Tracked and cancelled stale idle/state timers so late callbacks cannot hide a newly shown satellite; clamped coordinates to Windows virtual multi-monitor bounds and used explicit Tk `+X+Y` top-left anchors (e.g. `+-500+-100`) so negative secondary-monitor coordinates position accurately.
+- **效率增强与输入校验**：主页新增语音关键词搜索、「仅看收藏」筛选、`Ctrl+Enter` 快捷生成、语言筛选与语速/音量记忆及实时数值显示、生成中禁用按钮及离线模式禁用滑块提示；设置页数字输入增加仅数字过滤、回车提交与越界修正回写。
+  **Productivity & input validation**: Added voice keyword search, Favorites-only toggle, `Ctrl+Enter` quick generate, persisted language filters and rate/volume sliders with live values, button disabling while generating, and disabled-slider tooltip in offline mode; added numeric filters, submit handling, and bounds clamping in Settings.
+- 新增 14 项 UI 与悬浮球回归测试（合计 87 项单元测试，含真实 Tk 负坐标定位测试）；框架、依赖版本及用户数据格式保持不变。
+  Added 14 UI and satellite regression tests (87 unit tests total, including real-Tk negative coordinate verification); framework, dependency versions, and user-data formats remain unchanged.
+
 ## v2.9.13 (2026-12-03)
 
 ### 🔒 剪贴板快照完整性修复 / Clipboard snapshot integrity fix

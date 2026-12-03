@@ -275,7 +275,12 @@ class MonitorManager:
         if self.sat_process and self.sat_process.is_alive():
             return
         self._drain_queue(self.sat_input_q)
-        self.sat_process = multiprocessing.Process(target=run_satellite, args=(self.sat_input_q, self.sat_output_q), daemon=True)
+        scale_percent = settings_manager.get("ui_scale_percent", 100)
+        self.sat_process = multiprocessing.Process(
+            target=run_satellite,
+            args=(self.sat_input_q, self.sat_output_q, scale_percent),
+            daemon=True,
+        )
         self.sat_process.start()
         logger.info("Satellite Process Started")
 

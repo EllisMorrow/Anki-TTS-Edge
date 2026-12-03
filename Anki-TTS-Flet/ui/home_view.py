@@ -45,6 +45,7 @@ class HomeView(ft.Container):
         self._last_generated_text = ""  # Track last generated text to detect edits
         self.text_input = ft.TextField(
             hint_text="",
+            hint_style=ft.TextStyle(size=font(14)),
             multiline=True,
             min_lines=3,
             max_lines=5,
@@ -52,6 +53,7 @@ class HomeView(ft.Container):
             text_size=font(14),
             content_padding=px(12),
             cursor_width=px(2),
+            border_radius=px(6),
             expand=True, # Expand to fill Stack
             border_color=ft.Colors.OUTLINE,
             focused_border_color="primary",
@@ -62,12 +64,13 @@ class HomeView(ft.Container):
         self._word_timings = []  # Store word timings for highlighting
         self._current_word_index = -1
         self._status_text = ""
+        self._status_icon = None
+        self._status_color = None
         self.highlighted_text_column = ft.Column(
             controls=[],
             scroll=ft.ScrollMode.AUTO,
             spacing=0,
         )
-        # Fixed height to match text_input min_lines=3 (approximately 72px for 3 lines)
         # Fixed height to match text_input min_lines=3 (approximately 72px for 3 lines)
         self.highlighted_text_overlay = ft.Container(
             content=self.highlighted_text_column,
@@ -85,34 +88,77 @@ class HomeView(ft.Container):
         )
         
         # 2. Parameters (Sliders)
-        self.rate_slider = self._build_slider(i18n.get("rate_label"), 0, -100, 100)
-        self.volume_slider = self._build_slider(i18n.get("volume_label"), 0, -100, 100)
+        self.rate_slider = self._build_slider(
+            i18n.get("rate_label"), 0, -100, 100,
+            on_change=self._on_slider_change,
+            on_change_end=self._on_slider_change_end,
+        )
+        self.volume_slider = self._build_slider(
+            i18n.get("volume_label"), 0, -100, 100,
+            on_change=self._on_slider_change,
+            on_change_end=self._on_slider_change_end,
+        )
         self.input_label_text = ft.Text(i18n.get("input_text_label"), weight="bold", size=font(16))
-        self.rate_label_text = ft.Text(i18n.get("rate_label"), size=font(14))
-        self.volume_label_text = ft.Text(i18n.get("volume_label"), size=font(14))
+        self.rate_label_text = ft.Text(self._format_slider_label("rate_label", 0), size=font(14))
+        self.volume_label_text = ft.Text(self._format_slider_label("volume_label", 0), size=font(14))
 
         # 2.5 Filters (Dual Dropdowns)
+        self._preferred_lang_left = None
+        self._preferred_lang_right = None
+        self._voice_search_query = ""
+        self._favorites_only = False
         self.lang_dropdown_left = create_dropdown(
-            label="Language (Left)",
+            label=i18n.get("filter_language_left_label", "Language (Left)"),
             text_size=font(14),
             label_style=ft.TextStyle(size=font(12)),
             content_padding=px(12),
             select_icon_size=px(24),
+            item_height=px(48, minimum=48),
             height=px(56),
             on_event=lambda e: self._on_filter_change('left'),
             expand=True,
             dense=True
         )
         self.lang_dropdown_right = create_dropdown(
-            label="Language (Right)", 
+            label=i18n.get("filter_language_right_label", "Language (Right)"), 
             text_size=font(14),
             label_style=ft.TextStyle(size=font(12)),
             content_padding=px(12),
             select_icon_size=px(24),
+            item_height=px(48, minimum=48),
             height=px(56),
             on_event=lambda e: self._on_filter_change('right'),
             expand=True,
             dense=True
+        )
+
+        self.voice_search_input = ft.TextField(
+            hint_text=i18n.get("voice_search_hint", "Search voice..."),
+            hint_style=ft.TextStyle(size=font(13)),
+            prefix_icon=ft.Icons.SEARCH,
+            text_size=font(13),
+            height=px(40),
+            content_padding=ft.padding.symmetric(horizontal=px(10), vertical=px(6)),
+            cursor_width=px(2),
+            border_radius=px(8),
+            expand=True,
+            on_change=self._on_voice_search_changed,
+        )
+        self.btn_favorites_only = ft.OutlinedButton(
+            text=i18n.get("voice_favorites_only", "Favorites only"),
+            icon=ft.Icons.STAR_BORDER,
+            height=px(40),
+            style=ft.ButtonStyle(
+                padding=ft.padding.symmetric(horizontal=px(12), vertical=px(6)),
+                text_style=ft.TextStyle(size=font(13)),
+                icon_size=px(18),
+            ),
+            on_click=self._on_toggle_favorites_only,
+        )
+        self.voice_tools_row = ft.Row(
+            [self.voice_search_input, self.btn_favorites_only],
+            spacing=px(10),
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
 
         # 2.6 Offline (Local) Voice Selection (speaker id / sid)
@@ -140,8 +186,9 @@ class HomeView(ft.Container):
         self.offline_demo_button = ft.TextButton(
             text=i18n.get("offline_voice_demo_link", "离线语音音效听"),
             icon=ft.Icons.OPEN_IN_NEW,
+            height=px(36),
             style=ft.ButtonStyle(
-                padding=ft.padding.all(0),
+                padding=ft.padding.symmetric(horizontal=px(4), vertical=px(4)),
                 text_style=ft.TextStyle(size=font(14)),
                 icon_size=px(18),
             ),
@@ -204,7 +251,7 @@ class HomeView(ft.Container):
                 self.list_left
             ], spacing=px(5)),
             expand=True,
-            border=ft.border.all(1, ft.Colors.OUTLINE),
+            border=ft.border.all(px(1), ft.Colors.OUTLINE),
             border_radius=px(10),
             padding=px(10),
         )
@@ -216,7 +263,7 @@ class HomeView(ft.Container):
                 self.list_right
             ], spacing=px(5)),
             expand=True,
-            border=ft.border.all(1, ft.Colors.OUTLINE),
+            border=ft.border.all(px(1), ft.Colors.OUTLINE),
             border_radius=px(10),
             padding=px(10),
         )
@@ -366,14 +413,8 @@ class HomeView(ft.Container):
             ),
         )
         
-        # Parameters row (will be hidden when text is expanded)
+        # Parameters row (inherits page theme slider scaling without overriding colors/text theme)
         self.params_row = ft.Container(
-            theme=ft.Theme(slider_theme=ft.SliderTheme(
-                track_height=px(4),
-                thumb_size=ft.Size(px(20), px(20)),
-                value_indicator_text_style=ft.TextStyle(size=font(14)),
-                year_2023=False,
-            )) if self.ui_scale.factor != 1 else None,
             content=ft.Row(
                 [
                     ft.Column([self.rate_label_text, self.rate_slider], expand=True, tight=True, spacing=px(4)),
@@ -402,11 +443,16 @@ class HomeView(ft.Container):
             [
                 self.offline_hint_container,
                 self.offline_demo_container,
+                self.voice_tools_row,
                 self.voice_row_online,
             ],
             spacing=px(10),
             expand=True,
         )
+
+        self._spacer_before_filters = ft.Container(height=px(8))
+        self._spacer_after_filters = ft.Container(height=px(10))
+        self._spacer_after_voices = ft.Container(height=px(10))
         
         self.content = ft.Column(
             expand=True,
@@ -415,16 +461,16 @@ class HomeView(ft.Container):
             controls=[
                 header_row,
                 self.text_input_container,
-                ft.Container(height=px(8)),
+                self._spacer_before_filters,
                 
                 # Filters
                 self.filters_row,
-                ft.Container(height=px(10)),
+                self._spacer_after_filters,
 
                 # Voice Selection Area
                 self.voice_area,
                 
-                ft.Container(height=px(10)),
+                self._spacer_after_voices,
                 
                 # Parameters Row
                 self.params_row,
@@ -442,6 +488,79 @@ class HomeView(ft.Container):
             ],
         )
 
+    def _is_dark_mode(self) -> bool:
+        return getattr(self._host_page, "theme_mode", ft.ThemeMode.LIGHT) == ft.ThemeMode.DARK
+
+    def _highlight_bgcolor(self):
+        return ft.Colors.AMBER_800 if self._is_dark_mode() else ft.Colors.AMBER_200
+
+    def _format_slider_label(self, key: str, value) -> str:
+        try:
+            int_val = int(round(float(value)))
+        except (TypeError, ValueError):
+            int_val = 0
+        return f"{i18n.get(key)} {int_val:+d}%"
+
+    def _on_slider_change(self, e):
+        self.rate_label_text.value = self._format_slider_label("rate_label", self.rate_slider.value)
+        self.volume_label_text.value = self._format_slider_label("volume_label", self.volume_slider.value)
+        self._safe_update(self.rate_label_text, self.volume_label_text)
+
+    def _on_slider_change_end(self, e):
+        self._on_slider_change(e)
+        callback = getattr(self, "on_params_changed", None)
+        if callback is not None:
+            callback(int(round(self.rate_slider.value)), int(round(self.volume_slider.value)))
+
+    def set_params(self, rate: int = 0, volume: int = 0):
+        try:
+            rate_val = max(-100, min(100, int(rate)))
+        except (TypeError, ValueError):
+            rate_val = 0
+        try:
+            volume_val = max(-100, min(100, int(volume)))
+        except (TypeError, ValueError):
+            volume_val = 0
+        self.rate_slider.value = rate_val
+        self.volume_slider.value = volume_val
+        self.rate_label_text.value = self._format_slider_label("rate_label", rate_val)
+        self.volume_label_text.value = self._format_slider_label("volume_label", volume_val)
+        self._safe_update(self.rate_slider, self.volume_slider, self.rate_label_text, self.volume_label_text)
+
+    def set_generating_state(self, busy: bool):
+        is_busy = bool(busy)
+        self.btn_gen_a.disabled = is_busy
+        self.btn_gen_b.disabled = is_busy
+        self._safe_update(self.btn_gen_a, self.btn_gen_b)
+
+    def set_language_filters(self, left_lang: str | None, right_lang: str | None):
+        self._preferred_lang_left = left_lang or None
+        self._preferred_lang_right = right_lang or None
+
+    def _on_voice_search_changed(self, e):
+        self._voice_search_query = str(getattr(e.control, "value", "") or "").strip().lower()
+        if hasattr(self, "all_voices_data"):
+            self._render_voices(self.all_voices_data, side="both", locate_selected=False)
+
+    def _on_toggle_favorites_only(self, e):
+        self._favorites_only = not self._favorites_only
+        self.btn_favorites_only.icon = ft.Icons.STAR if self._favorites_only else ft.Icons.STAR_BORDER
+        self._safe_update(self.btn_favorites_only)
+        if hasattr(self, "all_voices_data"):
+            self._render_voices(self.all_voices_data, side="both", locate_selected=False)
+
+    def refresh_theme(self):
+        """Re-apply theme-sensitive colors after switching light/dark mode."""
+        if self._status_text and self.status_bar.visible:
+            self.set_status(self._status_text, self._status_icon, self._status_color, force=True)
+        if self.highlighted_text_overlay.visible and hasattr(self, "_word_containers"):
+            hl_color = self._highlight_bgcolor()
+            for i, container in enumerate(self._word_containers):
+                container.bgcolor = hl_color if i == self._current_word_index else None
+            self._safe_update(self.highlighted_text_overlay)
+        if hasattr(self, "all_voices_data"):
+            self._render_voices(self.all_voices_data, side="both", locate_selected=False)
+
     def set_compact_height_layout(self, enabled: bool):
         """Keep all home-page actions reachable in short windows."""
         if hasattr(self, "_voice_viewport_heights"):
@@ -452,7 +571,7 @@ class HomeView(ft.Container):
         self._compact_height_layout = enabled
 
         if enabled:
-            self.content.scroll = ft.ScrollMode.AUTO
+            self.content.scroll = None if self._text_expanded else ft.ScrollMode.AUTO
             self.voice_area.expand = False
             self.voice_area.height = self.ui_scale.px(190)
         else:
@@ -463,87 +582,80 @@ class HomeView(ft.Container):
         self._safe_update(self.voice_area)
 
     def _toggle_expand_collapse(self, e):
-        """Toggle text input expansion to cover parameters area
-        
-        动态高度实现：展开时隐藏中间区域（Filters和Voice Selection），
-        让text_input_wrapper使用expand=True填充可用空间到params_row顶部
+        """Toggle text input expansion to cover parameters area.
+
+        Preserves offline filters_row visibility and avoids scroll/expand conflicts
+        in compact-height windows.
         """
         self._text_expanded = not self._text_expanded
-        
-        # 获取主内容Column的controls引用
+
         main_content = self.content
-        
+        is_offline = getattr(self, "_tts_engine_id", "edge_online") == "local_kokoro"
+
         if self._text_expanded:
-            # 展开：隐藏中间区域，让文本框扩展填充
-            self.text_input.max_lines = 30  # 允许更多行
+            self.text_input.max_lines = 30
             self.text_input.min_lines = 15
             self.text_input.height = None
-            
-            # 隐藏筛选器、声音列表及其相邻间距；主布局的索引保持稳定。
-            for i in [2, 3, 4, 5, 6]:
-                if i < len(main_content.controls):
-                    main_content.controls[i].visible = False
-            
-            # 让text_input_wrapper扩展填充空间
+
+            self._spacer_before_filters.visible = False
+            self.filters_row.visible = False
+            self._spacer_after_filters.visible = False
+            self.voice_area.visible = False
+            self._spacer_after_voices.visible = False
+
+            # Avoid placing an expanded column child inside a scrollable Column in compact windows.
+            self.content.scroll = None
             self.text_input_wrapper.expand = True
-            self.text_input_wrapper.height = None  # 移除固定高度
-            self.text_input_container.expand = True  # 容器也需要扩展
+            self.text_input_wrapper.height = None
+            self.text_input_container.expand = True
             self.text_input_container.content.tight = False
-            
+
             self.btn_expand_collapse.icon = ft.Icons.EXPAND_LESS
             self.btn_expand_collapse.tooltip = i18n.get("collapse_text_input", "收纳")
         else:
-            # 收缩：恢复中间区域显示
             self.text_input.max_lines = 5
             self.text_input.min_lines = 3
             self.text_input.height = self._collapsed_text_height
-            
-            # 恢复显示Filters和Voice Selection
-            for i in [2, 3, 4, 5, 6]:
-                if i < len(main_content.controls):
-                    main_content.controls[i].visible = True
-            
-            # 恢复固定高度
+
+            self._spacer_before_filters.visible = True
+            self.filters_row.visible = not is_offline
+            self._spacer_after_filters.visible = not is_offline
+            self.voice_area.visible = True
+            self._spacer_after_voices.visible = True
+
+            self.content.scroll = ft.ScrollMode.AUTO if getattr(self, "_compact_height_layout", False) else None
             self.text_input_wrapper.expand = False
             self.text_input_wrapper.height = self._collapsed_text_height
             self.text_input_container.expand = False
             self.text_input_container.content.tight = True
-            
+
             self.btn_expand_collapse.icon = ft.Icons.EXPAND_MORE
             self.btn_expand_collapse.tooltip = i18n.get("expand_text_input", "展开")
-        
-        # 关键修复：如果正在播放（覆盖层可见），同步更新覆盖层并重新应用高亮
+
         if self.highlighted_text_overlay.visible:
             if self._text_expanded:
-                # 展开时覆盖层也使用expand
                 self.highlighted_text_overlay.expand = True
                 self.highlighted_text_overlay.height = None
                 self.highlighted_text_column.expand = True
                 self.highlighted_text_column.height = None
             else:
-                # 收缩时恢复固定高度
                 self.highlighted_text_overlay.expand = False
                 self.highlighted_text_overlay.height = self._collapsed_text_height
                 self.highlighted_text_column.expand = False
                 overlay_content_height = self._collapsed_text_height - self.ui_scale.px(24)
                 self.highlighted_text_column.height = overlay_content_height
-            
-            # 强制重新应用当前高亮状态，避免展开后高亮丢失
+
             current_idx = self._current_word_index
             if current_idx >= 0 and hasattr(self, '_word_containers') and self._word_containers:
-                HIGHLIGHT_COLOR = ft.Colors.AMBER_200
+                highlight_color = self._highlight_bgcolor()
                 for i, container in enumerate(self._word_containers):
-                    if i == current_idx:
-                        container.bgcolor = HIGHLIGHT_COLOR
-                    else:
-                        container.bgcolor = None
-            
+                    container.bgcolor = highlight_color if i == current_idx else None
+
             self.highlighted_text_column.update()
             self.highlighted_text_overlay.update()
-        
-        # 同步更新Stack的expand属性
+
         self.text_input_stack.expand = self._text_expanded
-        
+
         self.text_input.update()
         self.text_input_stack.update()
         self.text_input_wrapper.update()
@@ -552,7 +664,7 @@ class HomeView(ft.Container):
         main_content.update()
         self.update()
 
-    def _build_slider(self, label, value, min_v, max_v):
+    def _build_slider(self, label, value, min_v, max_v, on_change=None, on_change_end=None):
         return ft.Slider(
             min=min_v, 
             max=max_v, 
@@ -560,6 +672,8 @@ class HomeView(ft.Container):
             value=value, 
             label="{value}%",
             active_color="primary",
+            on_change=on_change,
+            on_change_end=on_change_end,
         )
 
     # --- Methods to Populate Data (To be called by Controller) ---
@@ -571,10 +685,26 @@ class HomeView(ft.Container):
         self._tts_engine_id = engine_id
         is_offline = engine_id == "local_kokoro"
 
-        self.filters_row.visible = not is_offline
+        if not self._text_expanded:
+            self.filters_row.visible = not is_offline
+            self._spacer_after_filters.visible = not is_offline
         self.offline_hint_container.visible = is_offline
         self.offline_demo_container.visible = is_offline
-        self._safe_update(self.filters_row, self.offline_hint_container, self.offline_demo_container, self.voice_area)
+
+        self.rate_slider.disabled = is_offline
+        self.volume_slider.disabled = is_offline
+        self.params_row.opacity = 0.55 if is_offline else 1.0
+        self.params_row.tooltip = i18n.get("status_offline_sliders_disabled") if is_offline else None
+        self._safe_update(
+            self.filters_row,
+            self._spacer_after_filters,
+            self.offline_hint_container,
+            self.offline_demo_container,
+            self.voice_area,
+            self.params_row,
+            self.rate_slider,
+            self.volume_slider,
+        )
 
     def set_local_voice_sids(self, left_sid: int, right_sid: int):
         try:
@@ -660,6 +790,8 @@ class HomeView(ft.Container):
         callback = getattr(self, "on_favorite_toggled", None)
         if callback is not None:
             callback(key, key in self._favorite_keys)
+        if self._favorites_only and hasattr(self, "all_voices_data"):
+            self._render_voices(self.all_voices_data, side="both", locate_selected=False)
 
     def _remember_voice_scroll(self, side, event):
         if event.pixels is not None:
@@ -724,10 +856,11 @@ class HomeView(ft.Container):
         
         # Extract Languages for Dropdowns
         langs = sorted(list(set([v["lang"] for v in voice_list])))
+        option_style = ft.TextStyle(size=self.ui_scale.font(14))
         
         # Create DISTINCT option lists for each dropdown to avoid shared control ownership issues
-        options_left = [ft.dropdownm2.Option(l) for l in langs]
-        options_right = [ft.dropdownm2.Option(l) for l in langs]
+        options_left = [ft.dropdownm2.Option(l, text_style=option_style) for l in langs]
+        options_right = [ft.dropdownm2.Option(l, text_style=option_style) for l in langs]
         
         # Update Dropdowns (preserve selection if possible)
         current_l = self.lang_dropdown_left.value
@@ -736,35 +869,68 @@ class HomeView(ft.Container):
         self.lang_dropdown_left.options = options_left
         self.lang_dropdown_right.options = options_right
         
-        # Set Defaults if empty
-        if not current_l:
-            # Try find zh-CN or starts with zh
-            zh = next((l for l in langs if l.startswith("zh")), langs[0] if langs else None)
-            self.lang_dropdown_left.value = zh
+        # Set Defaults if empty (prefer persisted user filter when available in catalog)
+        if not current_l or current_l not in langs:
+            preferred_l = self._preferred_lang_left
+            if preferred_l in langs:
+                self.lang_dropdown_left.value = preferred_l
+            else:
+                zh = next((l for l in langs if l.startswith("zh")), langs[0] if langs else None)
+                self.lang_dropdown_left.value = zh
             
-        if not current_r:
-             # Try find en-US or starts with en
-            en = next((l for l in langs if l.startswith("en")), langs[0] if langs else None)
-            self.lang_dropdown_right.value = en
+        if not current_r or current_r not in langs:
+            preferred_r = self._preferred_lang_right
+            if preferred_r in langs:
+                self.lang_dropdown_right.value = preferred_r
+            else:
+                en = next((l for l in langs if l.startswith("en")), langs[0] if langs else None)
+                self.lang_dropdown_right.value = en
 
         self._render_voices(voice_list, side, locate_selected=locate_selected)
 
     def _on_filter_change(self, side):
+        selected_lang = self.lang_dropdown_left.value if side == "left" else self.lang_dropdown_right.value
+        if side == "left":
+            self._preferred_lang_left = selected_lang
+        else:
+            self._preferred_lang_right = selected_lang
+        callback = getattr(self, "on_language_filter_changed", None)
+        if callback is not None and selected_lang:
+            callback(side, selected_lang)
         if hasattr(self, 'all_voices_data'):
             self._render_voices(self.all_voices_data, side, locate_selected=True)
 
     def _render_voices(self, voice_list, side='both', locate_selected=False):
         # Rebuilding controls can emit an on_scroll event at zero before restoration.
         saved_offsets = self._voice_scroll_offsets.copy()
-        
+        query = self._voice_search_query
+        favorites_only = self._favorites_only
+
+        def apply_search_and_favorites(items):
+            filtered = items
+            if favorites_only:
+                filtered = [v for v in filtered if self._favorite_key(v) in self._favorite_keys]
+            if query:
+                matched = []
+                for v in filtered:
+                    haystack = " ".join(
+                        str(part or "")
+                        for part in (v.get("display_name"), v.get("name"), v.get("region"), v.get("lang"), v.get("sid"))
+                    ).lower()
+                    if query in haystack:
+                        matched.append(v)
+                filtered = matched
+            return filtered
+
         def filter_list(full_list, lang_filter):
-            if not lang_filter: return full_list
-            return [v for v in full_list if v["lang"] == lang_filter]
+            base = full_list if not lang_filter else [v for v in full_list if v["lang"] == lang_filter]
+            return apply_search_and_favorites(base)
 
         # Offline Kokoro voices should be selectable on BOTH lists, independent of the language filters.
         if getattr(self, "_tts_engine_id", "edge_online") == "local_kokoro":
-            left_voices = voice_list
-            right_voices = voice_list
+            offline_filtered = apply_search_and_favorites(voice_list)
+            left_voices = offline_filtered
+            right_voices = offline_filtered
         else:
             left_voices = filter_list(voice_list, self.lang_dropdown_left.value)
             right_voices = filter_list(voice_list, self.lang_dropdown_right.value)
@@ -1166,7 +1332,7 @@ class HomeView(ft.Container):
         if current_word_index == self._current_word_index:
             return
         
-        HIGHLIGHT_COLOR = ft.Colors.AMBER_200
+        highlight_color = self._highlight_bgcolor()
         
         if self.highlighted_text_overlay.visible and hasattr(self, '_word_containers') and self._word_containers:
             # Clear previous
@@ -1177,7 +1343,7 @@ class HomeView(ft.Container):
             if 0 <= current_word_index < len(self._word_containers):
                 container = self._word_containers[current_word_index]
                 if container and isinstance(container, ft.Container):
-                     container.bgcolor = HIGHLIGHT_COLOR
+                     container.bgcolor = highlight_color
         
         self._current_word_index = current_word_index
         self._safe_update(self.highlighted_text_overlay)
@@ -1200,7 +1366,21 @@ class HomeView(ft.Container):
         
         self._safe_update(self.text_input, self.highlighted_text_overlay)
     
-    def set_status(self, message, icon=None, color=None):
+    def _resolve_status_colors(self, color):
+        is_dark = self._is_dark_mode()
+        dark_bg_map = {
+            ft.Colors.BLUE_100: ft.Colors.BLUE_900,
+            ft.Colors.GREEN_100: ft.Colors.GREEN_900,
+            ft.Colors.RED_100: ft.Colors.RED_900,
+            ft.Colors.ORANGE_100: ft.Colors.ORANGE_900,
+            ft.Colors.AMBER_100: ft.Colors.AMBER_900,
+            ft.Colors.GREY_200: ft.Colors.BLUE_GREY_800,
+        }
+        fg_color = "#F8FAFC" if is_dark else "#1E293B"
+        bg_color = dark_bg_map.get(color, color) if is_dark else color
+        return bg_color, fg_color
+
+    def set_status(self, message, icon=None, color=None, force=False):
         """
         Set status bar message. Pass empty message to hide.
         icon: ft.Icons constant (optional)
@@ -1208,26 +1388,40 @@ class HomeView(ft.Container):
         """
         if not message:
             self._status_text = ""
+            self._status_icon = None
+            self._status_color = None
             self.status_bar.visible = False
             self._safe_update(self.status_bar)
             return
 
-        if message == self._status_text and self.status_bar.visible:
+        if (
+            not force
+            and message == self._status_text
+            and icon == self._status_icon
+            and color == self._status_color
+            and self.status_bar.visible
+        ):
             return
         self._status_text = message
+        self._status_icon = icon
+        self._status_color = color
+        resolved_bg, fg_color = self._resolve_status_colors(color)
         
-        # Update icon and text
+        # Update icon and text with readable foreground contrast in both light and dark modes
         if self.status_bar.content and isinstance(self.status_bar.content, ft.Row):
             icon_control = self.status_bar.content.controls[0]
             text_control = self.status_bar.content.controls[1]
             
-            if icon and isinstance(icon_control, ft.Icon):
-                icon_control.name = icon
+            if isinstance(icon_control, ft.Icon):
+                if icon:
+                    icon_control.name = icon
+                icon_control.color = fg_color
             if isinstance(text_control, ft.Text):
                 text_control.value = message
+                text_control.color = fg_color
         
-        if color:
-            self.status_bar.bgcolor = color
+        if resolved_bg:
+            self.status_bar.bgcolor = resolved_bg
         
         self.status_bar.visible = True
         self._safe_update(self.status_bar)
@@ -1263,12 +1457,18 @@ class HomeView(ft.Container):
 
     def refresh_texts(self):
         self.input_label_text.value = i18n.get("input_text_label")
+        self.lang_dropdown_left.label = i18n.get("filter_language_left_label", "Language (Left)")
+        self.lang_dropdown_right.label = i18n.get("filter_language_right_label", "Language (Right)")
+        self.voice_search_input.hint_text = i18n.get("voice_search_hint", "Search voice...")
+        self.btn_favorites_only.text = i18n.get("voice_favorites_only", "Favorites only")
         self.header_left.value = i18n.get("voice_list_label_1")
         self.header_right.value = i18n.get("voice_list_label_2")
         self.offline_hint_text.value = i18n.get("offline_voice_hint")
         self.offline_demo_button.text = i18n.get("offline_voice_demo_link", "离线语音音效听")
-        self.rate_label_text.value = i18n.get("rate_label")
-        self.volume_label_text.value = i18n.get("volume_label")
+        self.rate_label_text.value = self._format_slider_label("rate_label", self.rate_slider.value)
+        self.volume_label_text.value = self._format_slider_label("volume_label", self.volume_slider.value)
+        if self._tts_engine_id == "local_kokoro":
+            self.params_row.tooltip = i18n.get("status_offline_sliders_disabled")
         self.btn_gen_a.text = i18n.get("generate_button_previous")
         self.btn_replay.tooltip = i18n.get("control_replay", "重播")
         self.btn_play_pause.tooltip = i18n.get("control_play_pause", "播放/暂停")
