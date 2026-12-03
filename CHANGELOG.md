@@ -1,5 +1,14 @@
 # 更新日志 / Changelog
 
+## v2.9.13 (2026-12-03)
+
+### 🔒 剪贴板快照完整性修复 / Clipboard snapshot integrity fix
+
+- **剪贴板读取失败保护**：修复划词快照中已枚举格式读取抛异常或返回不可保存数据时仍被标记为 `complete=True` 的问题。现在仅在确认存在可替代且已成功捕获的格式（如 `CF_UNICODETEXT` 替代 `CF_TEXT`/`CF_OEMTEXT`/`CF_LOCALE`，`CF_DIBV5`/`CF_DIB` 替代 `CF_BITMAP`/`CF_PALETTE`）时才视为完整；否则标记 `complete=False`，划词流程在模拟 `Ctrl+C` 前直接退出，且恢复函数在快照不完整时绝不调用 `EmptyClipboard()`，同时不污染剪贴板监听的 `previous_clipboard_content`。
+  **Clipboard read-failure guard**: Fixed an issue where an enumerated clipboard format that failed to read or returned unserializable data still left the snapshot marked `complete=True`. Snapshots now stay complete only when every uncaptured format has a lossless substitute that was successfully captured; otherwise `complete=False`, selection capture exits before simulating `Ctrl+C`, restore never calls `EmptyClipboard()` on incomplete snapshots, and monitor state is left untouched.
+- 新增 3 项回归测试（合计 73 项单元测试），覆盖仅图片读取失败、文字成功但图片读取失败以及可替代格式场景；框架、依赖版本及用户数据格式保持不变。
+  Added 3 regression tests (73 unit tests total) covering image-only read failure, text-success with image read failure, and substitutable format rules; framework, dependency versions, and user-data formats remain unchanged.
+
 ## v2.9.12 (2026-12-02)
 
 ### 🔒 数据安全与可靠性修复 / Data safety & reliability fixes

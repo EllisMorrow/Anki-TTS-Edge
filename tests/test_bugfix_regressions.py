@@ -41,12 +41,14 @@ def _cleanup_isolated_appdata():
 
 
 class FakeWin32Clipboard:
-    """In-memory clipboard simulator supporting bitmap/DIB auto-synthesis and custom formats."""
+    """In-memory clipboard simulator supporting bitmap/DIB auto-synthesis, read failures, and custom formats."""
 
-    def __init__(self, initial_data=None, synthesized_dib=None):
+    def __init__(self, initial_data=None, synthesized_dib=None, failing_formats=None):
         self.data = dict(initial_data or {})
         self.synthesized_dib = synthesized_dib
+        self.failing_formats = dict(failing_formats or {})
         self.opened = False
+        self.empty_calls = 0
         self.registered = {"HTML Format": 0xC001, "PNG": 0xC002}
 
     def OpenClipboard(self):
@@ -56,6 +58,7 @@ class FakeWin32Clipboard:
         self.opened = False
 
     def EmptyClipboard(self):
+        self.empty_calls += 1
         self.data.clear()
         self.synthesized_dib = None
 
@@ -85,6 +88,8 @@ class FakeWin32Clipboard:
         return False
 
     def GetClipboardData(self, fmt):
+        if fmt in self.failing_formats:
+            raise self.failing_formats[fmt]
         if fmt in self.data:
             return self.data[fmt]
         if fmt == win32con.CF_DIB and win32con.CF_BITMAP in self.data and self.synthesized_dib is not None:
@@ -135,8 +140,119 @@ class ClipboardSnapshotTests(unittest.TestCase):
             self.assertFalse(snapshot["complete"])
             files.restore_clipboard_snapshot(snapshot)
 
-        # Clipboard was NOT cleared because snapshot was incomplete with no serializable data.
+        # Clipboard was NOT cleared because snapshot was incomplete.
+        self.assertEqual(fake.empty_calls, 0)
         self.assertEqual(fake.data.get(win32con.CF_BITMAP), 12345)
+
+    def test_dib_only_read_failure_is_incomplete_and_skips_copy_and_empty(self):
+        fake = FakeWin32Clipboard(
+            initial_data={win32con.CF_DIB: b"DIB-BYTES"},
+            failing_formats={win32con.CF_DIB: OSError("clipboard read failed")},
+        )
+        manager = clipboard.MonitorManager()
+        manager.previous_clipboard_content = "existing"
+        with (
+            mock.patch.object(files, "win32clipboard", fake),
+            mock.patch.object(clipboard, "settings_manager") as mock_settings,
+            mock.patch.object(manager, "_try_extract_selection_without_clipboard", return_value=""),
+            mock.patch.object(clipboard.win32gui, "GetForegroundWindow", return_value=100),
+            mock.patch.object(clipboard.win32gui, "GetClassName", return_value="Chrome_WidgetWin_1"),
+            mock.patch.object(clipboard.ctypes, "WinDLL") as mock_windll,
+            mock.patch.object(clipboard.keyboard, "Controller") as mock_kb_ctrl,
+        ):
+            mock_settings.get.side_effect = lambda key, default=None: True if key == "monitor_selection_enabled" else default
+            snapshot = files.capture_clipboard_snapshot()
+            self.assertFalse(snapshot["complete"])
+            self.assertEqual(snapshot["formats"], [])
+            self.assertIn(win32con.CF_DIB, snapshot["unrestorable_formats"])
+
+            # Direct restore must not clear clipboard on incomplete snapshot.
+            files.restore_clipboard_snapshot(snapshot)
+            self.assertEqual(fake.empty_calls, 0)
+
+            # Selection simulate_copy must exit before Ctrl+C injection and leave clipboard untouched.
+            manager.simulate_copy(mouse_pos=(100, 100))
+
+        mock_windll.assert_not_called()
+        mock_kb_ctrl.assert_not_called()
+        self.assertEqual(fake.empty_calls, 0)
+        self.assertIn(win32con.CF_DIB, fake.data)
+        self.assertEqual(manager.previous_clipboard_content, "existing")
+
+    def test_text_success_with_image_read_failure_is_incomplete_and_skips_copy_and_empty(self):
+        for bad_dib_case, fake in (
+            (
+                "oserror",
+                FakeWin32Clipboard(
+                    initial_data={win32con.CF_UNICODETEXT: "caption", win32con.CF_DIB: b"DIB-BYTES"},
+                    failing_formats={win32con.CF_DIB: OSError("dib unavailable")},
+                ),
+            ),
+            (
+                "unserializable_value",
+                FakeWin32Clipboard(
+                    initial_data={win32con.CF_UNICODETEXT: "caption", win32con.CF_DIB: 42},
+                ),
+            ),
+        ):
+            with self.subTest(case=bad_dib_case):
+                manager = clipboard.MonitorManager()
+                manager.previous_clipboard_content = "caption"
+                with (
+                    mock.patch.object(files, "win32clipboard", fake),
+                    mock.patch.object(clipboard, "settings_manager") as mock_settings,
+                    mock.patch.object(manager, "_try_extract_selection_without_clipboard", return_value=""),
+                    mock.patch.object(clipboard.win32gui, "GetForegroundWindow", return_value=100),
+                    mock.patch.object(clipboard.win32gui, "GetClassName", return_value="Chrome_WidgetWin_1"),
+                    mock.patch.object(clipboard.ctypes, "WinDLL") as mock_windll,
+                    mock.patch.object(clipboard.keyboard, "Controller") as mock_kb_ctrl,
+                ):
+                    mock_settings.get.side_effect = lambda key, default=None: True if key == "monitor_selection_enabled" else default
+                    snapshot = files.capture_clipboard_snapshot()
+                    self.assertFalse(snapshot["complete"])
+                    self.assertIn(win32con.CF_DIB, snapshot["unrestorable_formats"])
+
+                    # Even though text was captured in formats, restore must not wipe the image.
+                    files.restore_clipboard_snapshot(snapshot)
+                    self.assertEqual(fake.empty_calls, 0)
+
+                    # Selection flow must abort before simulating Ctrl+C.
+                    manager.simulate_copy(mouse_pos=(100, 100))
+
+                mock_windll.assert_not_called()
+                mock_kb_ctrl.assert_not_called()
+                self.assertEqual(fake.empty_calls, 0)
+                self.assertEqual(fake.data.get(win32con.CF_UNICODETEXT), "caption")
+                self.assertIn(win32con.CF_DIB, fake.data)
+                self.assertEqual(manager.previous_clipboard_content, "caption")
+
+    def test_substitutable_formats_keep_snapshot_complete_only_when_substitute_captured(self):
+        cf_locale = getattr(win32con, "CF_LOCALE", 16)
+        cf_dibv5 = getattr(win32con, "CF_DIBV5", 17)
+
+        # Typical Windows plain-text clipboard: CF_LOCALE returns int (non-bytes), substituted by CF_UNICODETEXT.
+        text_clip = FakeWin32Clipboard(
+            initial_data={
+                win32con.CF_UNICODETEXT: "hello",
+                cf_locale: 0x0804,
+                win32con.CF_TEXT: b"hello",
+            },
+            failing_formats={win32con.CF_TEXT: OSError("ansi failed")},
+        )
+        with mock.patch.object(files, "win32clipboard", text_clip):
+            snap = files.capture_clipboard_snapshot()
+            self.assertTrue(snap["complete"])
+            self.assertEqual(snap["unrestorable_formats"], [])
+
+        # CF_DIB read fails, but richer CF_DIBV5 succeeded -> still complete.
+        dibv5_clip = FakeWin32Clipboard(
+            initial_data={cf_dibv5: b"DIBV5-BYTES", win32con.CF_DIB: b"DIB-BYTES"},
+            failing_formats={win32con.CF_DIB: OSError("dib failed")},
+        )
+        with mock.patch.object(files, "win32clipboard", dibv5_clip):
+            snap = files.capture_clipboard_snapshot()
+            self.assertTrue(snap["complete"])
+            self.assertEqual(snap["unrestorable_formats"], [])
 
 
 class ClipboardWin32SafetyTests(unittest.TestCase):

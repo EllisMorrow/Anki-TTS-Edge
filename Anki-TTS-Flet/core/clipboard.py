@@ -654,6 +654,7 @@ class MonitorManager:
         capture_token = None
         snapshot = None
         previous_text = ""
+        clipboard_touched = False
         selection_started_at = time.time()
         try:
             direct_text = self._try_extract_selection_without_clipboard()
@@ -692,6 +693,7 @@ class MonitorManager:
             except Exception:
                 previous_text = ""
 
+            clipboard_touched = True
             time.sleep(0.03)
             logger.debug("Executing Simulate Copy (Win32 SendInput)...")
             
@@ -797,23 +799,24 @@ class MonitorManager:
         except Exception as e:
             print(i18n.get("debug_simulate_copy_error", e))
         finally:
-            should_restore = (
-                snapshot is not None
-                and self._last_user_clipboard_shortcut_at <= selection_started_at
-            )
-            try:
-                if should_restore:
-                    restore_clipboard_snapshot(snapshot)
-            except Exception as restore_error:
-                logger.error("Restore Clipboard Error: %s", restore_error)
-            self.suppress_clipboard(0.6)
-            if should_restore or self._last_user_clipboard_shortcut_at <= selection_started_at:
-                self.previous_clipboard_content = previous_text
-            else:
+            if clipboard_touched:
+                should_restore = (
+                    snapshot is not None
+                    and self._last_user_clipboard_shortcut_at <= selection_started_at
+                )
                 try:
-                    self.previous_clipboard_content = pyperclip.paste()
-                except Exception:
-                    pass
+                    if should_restore:
+                        restore_clipboard_snapshot(snapshot)
+                except Exception as restore_error:
+                    logger.error("Restore Clipboard Error: %s", restore_error)
+                self.suppress_clipboard(0.6)
+                if should_restore or self._last_user_clipboard_shortcut_at <= selection_started_at:
+                    self.previous_clipboard_content = previous_text
+                else:
+                    try:
+                        self.previous_clipboard_content = pyperclip.paste()
+                    except Exception:
+                        pass
             if capture_token is not None:
                 self._end_selection_capture(capture_token)
             self._selection_triggered = False

@@ -48,6 +48,27 @@ _VOLATILE_OLE_FORMAT_NAMES = {
     "Embedded Object",
 }
 
+_SUBSTITUTABLE_FORMATS = {
+    # Windows auto-synthesizes legacy/locale text formats when CF_UNICODETEXT is restored.
+    win32con.CF_TEXT: (win32con.CF_UNICODETEXT,),
+    win32con.CF_OEMTEXT: (win32con.CF_UNICODETEXT,),
+    getattr(win32con, "CF_LOCALE", 16): (
+        win32con.CF_UNICODETEXT,
+        win32con.CF_TEXT,
+        win32con.CF_OEMTEXT,
+    ),
+    # Windows auto-synthesizes CF_BITMAP / CF_DIB when DIBV5/DIB is restored.
+    getattr(win32con, "CF_BITMAP", 2): (
+        getattr(win32con, "CF_DIBV5", 17),
+        getattr(win32con, "CF_DIB", 8),
+    ),
+    getattr(win32con, "CF_PALETTE", 9): (
+        getattr(win32con, "CF_DIBV5", 17),
+        getattr(win32con, "CF_DIB", 8),
+    ),
+    getattr(win32con, "CF_DIB", 8): (getattr(win32con, "CF_DIBV5", 17),),
+}
+
 
 def _is_non_serializable_format(fmt):
     if fmt in _GDI_OR_NON_SERIALIZABLE_FORMATS:
@@ -109,24 +130,26 @@ def _read_serializable_format(fmt):
 
 
 def capture_clipboard_snapshot():
-    """Capture all restorable clipboard formats, including images (DIB/DIBV5/PNG)."""
+    """Capture all restorable clipboard formats, including images (DIB/DIBV5/PNG).
+
+    A snapshot is marked complete only when every enumerated format was either
+    captured or is losslessly substituted by another format that was captured.
+    """
     snapshot = {"formats": [], "complete": True, "unrestorable_formats": []}
     cf_bitmap = getattr(win32con, "CF_BITMAP", 2)
     cf_dib = getattr(win32con, "CF_DIB", 8)
     cf_dibv5 = getattr(win32con, "CF_DIBV5", 17)
-    cf_palette = getattr(win32con, "CF_PALETTE", 9)
 
     _open_clipboard_with_retry()
     try:
         available_formats = _enumerate_clipboard_formats()
         captured_formats = set()
+        uncaptured_formats = []
         has_bitmap = cf_bitmap in available_formats or win32clipboard.IsClipboardFormatAvailable(cf_bitmap)
 
         for fmt in available_formats:
             if _is_non_serializable_format(fmt):
-                # CF_BITMAP / CF_PALETTE are handled via synthesized CF_DIB/CF_DIBV5 below.
-                if fmt not in (cf_bitmap, cf_palette):
-                    snapshot["unrestorable_formats"].append(fmt)
+                uncaptured_formats.append(fmt)
                 continue
             try:
                 data = _read_serializable_format(fmt)
@@ -135,11 +158,12 @@ def capture_clipboard_snapshot():
             if data is not None:
                 snapshot["formats"].append((fmt, data))
                 captured_formats.add(fmt)
+            else:
+                uncaptured_formats.append(fmt)
 
         # If clipboard has a GDI bitmap (e.g. screenshot), ensure DIB bytes are captured
         # so Windows re-synthesizes CF_BITMAP on restore.
         if has_bitmap and cf_dib not in captured_formats and cf_dibv5 not in captured_formats:
-            bitmap_saved = False
             for dib_fmt in (cf_dibv5, cf_dib):
                 if win32clipboard.IsClipboardFormatAvailable(dib_fmt):
                     try:
@@ -149,9 +173,17 @@ def capture_clipboard_snapshot():
                     if data is not None:
                         snapshot["formats"].append((dib_fmt, data))
                         captured_formats.add(dib_fmt)
-                        bitmap_saved = True
-            if not bitmap_saved:
-                snapshot["unrestorable_formats"].append(cf_bitmap)
+            if cf_dib not in captured_formats and cf_dibv5 not in captured_formats and cf_bitmap not in uncaptured_formats:
+                uncaptured_formats.append(cf_bitmap)
+
+        for fmt in uncaptured_formats:
+            if fmt in captured_formats:
+                continue
+            substitutes = _SUBSTITUTABLE_FORMATS.get(fmt, ())
+            if any(sub in captured_formats for sub in substitutes):
+                continue
+            if fmt not in snapshot["unrestorable_formats"]:
+                snapshot["unrestorable_formats"].append(fmt)
 
         if snapshot["unrestorable_formats"]:
             snapshot["complete"] = False
@@ -161,11 +193,9 @@ def capture_clipboard_snapshot():
 
 
 def restore_clipboard_snapshot(snapshot):
-    if snapshot is None:
+    if snapshot is None or not snapshot.get("complete", True):
         return
     formats = snapshot.get("formats", [])
-    if not snapshot.get("complete", True) and not formats:
-        return
     _open_clipboard_with_retry()
     try:
         win32clipboard.EmptyClipboard()

@@ -36,7 +36,7 @@
 ### 方式一：下载 Windows 版本（推荐）
 
 1. 打开 [Releases](https://github.com/EllisMorrow/Anki-TTS-Edge/releases/latest)。
-2. 下载 `Anki-TTS-Edge-v2.9.12-windows-amd64.zip`。
+2. 下载 `Anki-TTS-Edge-v2.9.13-windows-amd64.zip`。
 3. 完整解压 ZIP，然后运行 `Anki-TTS-Edge.exe`。
 
 > 请保留解压后的完整文件夹，不要只单独移动 EXE。发布包已内置 Python 解释器，无需另行安装 Python。
@@ -102,10 +102,10 @@ Unblock-File -LiteralPath "C:\Apps\Anki-TTS-Edge\Anki-TTS-Edge.exe"
 %APPDATA%/Anki-TTS-Edge/
 ```
 
-## v2.9.12 更新内容
+## v2.9.13 更新内容
 
-- **数据保护**：划词取词支持保留与恢复剪贴板图片（`DIB`/`PNG` 等）并避免在终端窗口误注入 `Ctrl+C`；历史删除、清空与淘汰改为先保存索引再删音频，保存失败时保留原文件。
-- **稳定性与安全**：修复 64 位 `SendInput` 尺寸、离线引擎路径边界与命令行参数注入、取消/超时误回退在线、无音频设备启动崩溃、离线点读状态清零、默认离线音色 `sid=0` 缓存失效、Unicode 对齐越界及托盘重启等问题；依赖版本与用户数据格式保持不变。
+- **剪贴板读取失败保护**：修复划词快照遇到已枚举格式读取失败或返回不可保存数据时仍判定为完整的问题；无已捕获的可替代格式时标记不完整，划词流程在模拟 `Ctrl+C` 前直接退出且不清空原剪贴板。
+- 新增 3 项回归测试（共 73 项单元测试）；依赖版本与用户数据格式保持不变。
 
 完整记录见 [CHANGELOG.md](CHANGELOG.md)。
 
