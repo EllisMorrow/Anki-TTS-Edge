@@ -135,10 +135,15 @@ class HomeView(ft.Container):
         self.voice_search_input = ft.TextField(
             hint_text=i18n.get("voice_search_hint", "Search voice..."),
             hint_style=ft.TextStyle(size=font(13)),
-            prefix_icon=ft.Icons.SEARCH,
+            prefix_icon=ft.Icon(ft.Icons.SEARCH, size=px(16)),
+            prefix_icon_size_constraints=ft.BoxConstraints(
+                min_width=px(30),
+                min_height=px(28),
+            ),
             text_size=font(13),
             height=px(40),
-            content_padding=ft.padding.symmetric(horizontal=px(10), vertical=px(6)),
+            dense=True,
+            content_padding=ft.padding.symmetric(horizontal=px(10), vertical=px(8)),
             cursor_width=px(2),
             border_radius=px(8),
             expand=True,
@@ -828,8 +833,9 @@ class HomeView(ft.Container):
         if index is None or not viewport_height:
             return
         list_view = self._voice_list(side)
-        # Leave enough space to center even the first and last item.
-        edge_padding = max(self._voice_list_padding, (viewport_height - self._voice_row_extent) / 2)
+        # Keep natural top/bottom padding so tall windows don't show half-viewport blank gaps;
+        # center mid-list items and clamp cleanly near the start/end edges.
+        edge_padding = self._voice_list_padding
         self._set_voice_edge_padding(side, edge_padding)
         content_height = len(list_view.controls) * self._voice_row_extent + 2 * edge_padding
         max_offset = max(0, content_height - viewport_height)

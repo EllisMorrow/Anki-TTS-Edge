@@ -32,10 +32,11 @@ class SettingsView(ft.Container):
         font = self.ui_scale.font
         switch_scale = ft.Scale(scale=self.ui_scale.factor, alignment=ft.alignment.top_left)
         button_style = ft.ButtonStyle(
-            padding=ft.padding.symmetric(horizontal=px(16), vertical=px(8)),
+            padding=ft.padding.symmetric(horizontal=px(12), vertical=px(6)),
             text_style=ft.TextStyle(size=font(14)),
             icon_size=px(18),
         )
+        field_content_padding = ft.padding.symmetric(horizontal=px(10), vertical=px(8))
 
         self._switch_label_texts = {}
 
@@ -106,8 +107,9 @@ class SettingsView(ft.Container):
             suffix_style=ft.TextStyle(size=font(14)),
             width=px(120),
             height=px(56),
+            dense=True,
             text_size=font(14),
-            content_padding=px(12),
+            content_padding=field_content_padding,
             cursor_width=px(2),
             on_change=self._on_ui_scale_input_changed,
             on_blur=self._on_ui_scale_changed,
@@ -207,7 +209,7 @@ class SettingsView(ft.Container):
             height=px(40),
             style=ft.ButtonStyle(
                 color=ft.Colors.RED_400,
-                padding=ft.padding.symmetric(horizontal=px(16), vertical=px(8)),
+                padding=ft.padding.symmetric(horizontal=px(12), vertical=px(6)),
                 text_style=ft.TextStyle(size=font(14)),
                 icon_size=px(18),
             ),
@@ -268,8 +270,9 @@ class SettingsView(ft.Container):
             input_filter=ft.NumbersOnlyInputFilter(),
             width=px(100),
             height=px(56),
+            dense=True,
             text_size=font(14),
-            content_padding=px(12),
+            content_padding=field_content_padding,
             cursor_width=px(2),
             on_blur=self._on_window_size_changed,
             on_submit=self._on_window_size_changed,
@@ -284,8 +287,9 @@ class SettingsView(ft.Container):
             input_filter=ft.NumbersOnlyInputFilter(),
             width=px(100),
             height=px(56),
+            dense=True,
             text_size=font(14),
-            content_padding=px(12),
+            content_padding=field_content_padding,
             cursor_width=px(2),
             on_blur=self._on_window_size_changed,
             on_submit=self._on_window_size_changed,
@@ -301,14 +305,15 @@ class SettingsView(ft.Container):
         
         self.max_files_input = ft.TextField(
             label=i18n.get("settings_max_files_label"),
-            label_style=ft.TextStyle(size=font(12)),
+            label_style=ft.TextStyle(size=font(13)),
             value="20",
             keyboard_type=ft.KeyboardType.NUMBER,
             input_filter=ft.NumbersOnlyInputFilter(),
             width=px(200),
             height=px(56),
+            dense=True,
             text_size=font(14),
-            content_padding=px(12),
+            content_padding=field_content_padding,
             cursor_width=px(2),
             on_blur=self._on_max_files_changed,
             on_submit=self._on_max_files_changed,
@@ -395,8 +400,8 @@ class SettingsView(ft.Container):
         def setting_row(*controls):
             return ft.Row(
                 list(controls),
-                spacing=px(10),
-                run_spacing=px(8),
+                spacing=px(8),
+                run_spacing=px(6),
                 wrap=True,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
@@ -409,7 +414,7 @@ class SettingsView(ft.Container):
                     tight=True,
                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 ),
-                padding=px(14),
+                padding=px(12),
                 bgcolor=ft.Colors.SURFACE,
                 border=ft.border.all(px(1), ft.Colors.OUTLINE_VARIANT),
                 border_radius=px(12),

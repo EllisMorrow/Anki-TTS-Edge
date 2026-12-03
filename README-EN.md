@@ -37,7 +37,7 @@ Supports Microsoft Edge online voices, Local Kokoro, dual voices, selection/copy
 ### Option 1: Download the Windows package (recommended)
 
 1. Open the [latest Release](https://github.com/EllisMorrow/Anki-TTS-Edge/releases/latest).
-2. Download `Anki-TTS-Edge-v2.9.14-windows-amd64.zip`.
+2. Download `Anki-TTS-Edge-v2.9.15-windows-amd64.zip`.
 3. Extract the complete ZIP, then run `Anki-TTS-Edge.exe`.
 
 > Keep the extracted folder together. Do not move only the EXE. The package includes its Python interpreter, so no separate Python installation is needed.
@@ -103,12 +103,11 @@ User settings, history, audio, and the optional offline engine are stored under:
 %APPDATA%/Anki-TTS-Edge/
 ```
 
-## What's New in v2.9.14
+## What's New in v2.9.15
 
-- **Complete UI scaling**: Dropdown options, hints, slider bubbles, tooltips, dialogs, dividers, button heights, and the selection satellite window now follow `ui_scale_percent`.
-- **UI & interaction fixes**: Fixed Flet 0.28.3 `SnackBar` notifications, dark-mode contrast and theme-switch refreshes, incomplete i18n switching, single-voice slot switching, offline collapse reviving online filters, and multi-monitor negative coordinate positioning / stale timers on the satellite window.
-- **History & clipboard improvements**: History preview no longer overwrites the Home draft (added dedicated Load-to-Home and Copy-Audio buttons); deleting unrelated history entries preserves current playback; skipped clipboard auto-generations show a clear busy notice.
-- **Productivity & validation**: Added voice search, Favorites-only filter, `Ctrl+Enter` shortcut, persisted language filters and rate/volume sliders, and numeric bounds validation in Settings. Added 14 regression tests (87 unit tests total); dependency versions and user-data formats remain unchanged.
+- **Home search box scaling fix**: Replaced the default-size search prefix icon with a scaled `ft.Icon` plus proportional `prefix_icon_size_constraints` and `dense=True`.
+- **Voice list blank-space fix**: Eliminated half-viewport top/bottom padding in tall windows; mid-list selections still center while first/last selections clamp naturally to the edges and stay visible.
+- **Settings compact spacing**: Enabled `dense=True` on single-line numeric inputs and tightened local button/group spacing while keeping native switches and sliders intact. 88 unit tests pass; dependency versions and user-data formats remain unchanged.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full history.
 

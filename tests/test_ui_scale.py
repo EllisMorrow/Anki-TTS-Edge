@@ -182,10 +182,13 @@ class UiScaleTests(unittest.TestCase):
         self.assertFalse(home._voice_focus_pending["left"])
         self.assertFalse(home._voice_focus_pending["right"])
         self.assertEqual(home._selected_voice_indices, {"left": 5, "right": 2})
-        edge_padding = (viewport - home._voice_row_extent) / 2
-        self.assertEqual(home.list_left.padding.top, edge_padding)
-        self.assertEqual(home.list_right.padding.bottom, edge_padding)
-        self.assertEqual(home.list_left.scroll_to.call_args.kwargs["offset"], home._voice_row_extent * 5)
+        edge_padding = home._voice_list_padding
+        self.assertEqual(home._voice_edge_padding["left"], edge_padding)
+        self.assertEqual(home._voice_edge_padding["right"], edge_padding)
+        self.assertEqual(home.list_left.padding, edge_padding)
+        self.assertEqual(home.list_right.padding, edge_padding)
+        expected_mid = edge_padding + 5 * home._voice_row_extent - (viewport - home._voice_row_extent) / 2
+        self.assertEqual(home.list_left.scroll_to.call_args.kwargs["offset"], expected_mid)
 
         home.list_left.scroll_to.reset_mock()
         home.list_right.scroll_to.reset_mock()
@@ -195,9 +198,14 @@ class UiScaleTests(unittest.TestCase):
         home.list_right.scroll_to.assert_called_with(offset=29.0, duration=0)
 
         home.focus_selected_voices()
-        home.list_left.scroll_to.assert_called_with(offset=home._voice_row_extent, duration=0)
+        # First item near top clamps cleanly to 0 without half-viewport blank top gap, while staying visible.
+        home.list_left.scroll_to.assert_called_with(offset=0, duration=0)
+        self.assertLessEqual(edge_padding + 1 * home._voice_row_extent + home._voice_row_extent, viewport)
         max_offset = len(home.list_right.controls) * home._voice_row_extent + 2 * edge_padding - viewport
         home.list_right.scroll_to.assert_called_with(offset=max_offset, duration=0)
+        last_top = edge_padding + 10 * home._voice_row_extent
+        self.assertGreaterEqual(last_top, max_offset)
+        self.assertLessEqual(last_top + home._voice_row_extent, max_offset + viewport)
 
     def test_kokoro_favorite_key_uses_catalog_version_and_sid(self):
         self.assertEqual(

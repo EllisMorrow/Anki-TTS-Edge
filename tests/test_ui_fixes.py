@@ -138,6 +138,33 @@ class HomeViewUiFixesTests(unittest.TestCase):
         home._on_filter_change("left")
         self.assertEqual(persisted_filters, [("left", "zh")])
 
+    def test_voice_search_box_and_settings_inputs_scale_compactly_across_70_100_150(self):
+        for percent in (70, 100, 150):
+            with self.subTest(percent=percent):
+                scale = UiScale(percent)
+                home = HomeView(dummy_page(), scale)
+                settings = SettingsView(dummy_page(), scale)
+
+                self.assertIsInstance(home.voice_search_input.prefix_icon, ft.Icon)
+                self.assertEqual(home.voice_search_input.prefix_icon.size, scale.px(16))
+                self.assertEqual(
+                    home.voice_search_input.prefix_icon_size_constraints,
+                    ft.BoxConstraints(min_width=scale.px(30), min_height=scale.px(28)),
+                )
+                self.assertTrue(home.voice_search_input.dense)
+
+                for field in (
+                    settings.ui_scale_input,
+                    settings.window_width_input,
+                    settings.window_height_input,
+                    settings.max_files_input,
+                ):
+                    self.assertTrue(field.dense)
+                # Native switches and sliders remain preserved
+                self.assertIsInstance(settings.theme_switch, ft.Switch)
+                self.assertEqual(settings.theme_switch.scale.scale, scale.factor)
+                self.assertIsInstance(home.rate_slider, ft.Slider)
+
 
 class HistoryAndSettingsUiFixesTests(unittest.TestCase):
     def test_history_refresh_texts_updates_rendered_rows_and_exposes_load_and_copy(self):

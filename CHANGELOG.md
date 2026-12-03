@@ -1,5 +1,18 @@
 # 更新日志 / Changelog
 
+## v2.9.15 (2026-12-03)
+
+### ✨ 缩放细节与列表布局优化 / UI scaling & list layout polish
+
+- **主页语音搜索框缩放修复**：搜索框前缀放大镜改用带缩放 `size` 的 `ft.Icon` 与等比 `prefix_icon_size_constraints`，并启用 `dense=True` 与紧凑内边距，修复低缩放下放大镜图标顶满边框的问题。
+  **Home voice search scaling fix**: Switched the search field prefix icon to a scaled `ft.Icon` with proportional `prefix_icon_size_constraints`, `dense=True`, and compact padding so the icon no longer crowds the border at lower UI scales.
+- **声音列表顶部大片留白修复**：移除为强行居中首尾项而追加的半视口上下 `padding`，保持常规列表边距；中间选中项仍居中定位，首尾选中项自然贴边且保持在可视区域内，消除超高窗口下的半屏空白。
+  **Voice list blank-space fix**: Removed the half-viewport top/bottom padding used to force-center edge items; mid-list selections still center while first/last selections clamp naturally to the list edges and remain visible without huge gaps in tall windows.
+- **设置页局部间距收紧**：为设置页单行数字输入框统一启用 `dense=True` 与紧凑内边距，微调历史缓存浮动标签字号，并局部收紧按钮内边距与分组间距（保留原生开关、滑块及全局图标按钮主题不变）。
+  **Settings local spacing polish**: Enabled `dense=True` with compact padding on single-line numeric inputs, slightly increased the floating max-files label size for low-scale legibility, and tightened local button/group spacing while preserving native switches, sliders, and global icon-button themes.
+- 更新列表居中滚动断言并新增 70% / 100% / 150% 三档缩放回归测试（合计 88 项单元测试）；框架、依赖版本及用户数据格式保持不变。
+  Updated voice-scroll assertions and added a 70% / 100% / 150% scaling regression test (88 unit tests total); framework, dependency versions, and user-data formats remain unchanged.
+
 ## v2.9.14 (2026-12-03)
 
 ### ✨ 界面缩放、交互修复与体验优化 / UI scaling, interaction fixes & UX improvements
