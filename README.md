@@ -36,7 +36,7 @@
 ### 方式一：下载 Windows 版本（推荐）
 
 1. 打开 [Releases](https://github.com/EllisMorrow/Anki-TTS-Edge/releases/latest)。
-2. 下载 `Anki-TTS-Edge-v2.9.15-windows-amd64.zip`。
+2. 下载 `Anki-TTS-Edge-v2.9.16-windows-amd64.zip`。
 3. 完整解压 ZIP，然后运行 `Anki-TTS-Edge.exe`。
 
 > 请保留解压后的完整文件夹，不要只单独移动 EXE。发布包已内置 Python 解释器，无需另行安装 Python。
@@ -102,11 +102,10 @@ Unblock-File -LiteralPath "C:\Apps\Anki-TTS-Edge\Anki-TTS-Edge.exe"
 %APPDATA%/Anki-TTS-Edge/
 ```
 
-## v2.9.15 更新内容
+## v2.9.16 更新内容
 
-- **主页搜索框缩放修复**：搜索放大镜改用可缩放 `ft.Icon` 与配套约束并开启 `dense=True`，修复低缩放下图标偏大顶框的问题。
-- **声音列表顶部留白修复**：去掉超高窗口下顶部半屏空白，改为中间项居中、首尾选中项自然贴边可见。
-- **设置页局部紧凑优化**：为设置页单行输入框开启 `dense=True` 并收紧按钮与分组间距，保留原生开关与滑块行为；合计 88 项单元测试全部通过，依赖版本与用户数据格式保持不变。
+- **在线语音依赖升级**：将 `edge-tts` 从 `7.3.1` 升级至 `7.4.3`，改善长中文/日文按标点切分、提前退出 `stream()` 立即关闭连接，并使 `X-Timestamp` 不再受系统区域设置影响。
+- **兼容性与安全**：`Flet` / `flet-desktop` 保持 `0.28.3`，`Pillow` 保持 `13.0.0`（项目仅用于加载本地固定托盘图标，不受 `CVE-2026-137940` 的 `ImageMath` 漏洞影响），无用户数据格式迁移。
 
 完整记录见 [CHANGELOG.md](CHANGELOG.md)。
 

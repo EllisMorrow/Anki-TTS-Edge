@@ -37,7 +37,7 @@ Supports Microsoft Edge online voices, Local Kokoro, dual voices, selection/copy
 ### Option 1: Download the Windows package (recommended)
 
 1. Open the [latest Release](https://github.com/EllisMorrow/Anki-TTS-Edge/releases/latest).
-2. Download `Anki-TTS-Edge-v2.9.15-windows-amd64.zip`.
+2. Download `Anki-TTS-Edge-v2.9.16-windows-amd64.zip`.
 3. Extract the complete ZIP, then run `Anki-TTS-Edge.exe`.
 
 > Keep the extracted folder together. Do not move only the EXE. The package includes its Python interpreter, so no separate Python installation is needed.
@@ -103,11 +103,10 @@ User settings, history, audio, and the optional offline engine are stored under:
 %APPDATA%/Anki-TTS-Edge/
 ```
 
-## What's New in v2.9.15
+## What's New in v2.9.16
 
-- **Home search box scaling fix**: Replaced the default-size search prefix icon with a scaled `ft.Icon` plus proportional `prefix_icon_size_constraints` and `dense=True`.
-- **Voice list blank-space fix**: Eliminated half-viewport top/bottom padding in tall windows; mid-list selections still center while first/last selections clamp naturally to the edges and stay visible.
-- **Settings compact spacing**: Enabled `dense=True` on single-line numeric inputs and tightened local button/group spacing while keeping native switches and sliders intact. 88 unit tests pass; dependency versions and user-data formats remain unchanged.
+- **Online speech dependency update**: Upgraded `edge-tts` from `7.3.1` to `7.4.3` for better long Chinese/Japanese punctuation splitting, prompt connection cleanup when leaving `stream()` early, and locale-independent `X-Timestamp` headers.
+- **Compatibility & security**: `Flet` / `flet-desktop` remain pinned to `0.28.3` and `Pillow` remains at `13.0.0` (only used for the bundled static tray icon, unaffected by `CVE-2026-137940` in `ImageMath`). No user-data format migration.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full history.
 

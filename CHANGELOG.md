@@ -1,5 +1,14 @@
 # 更新日志 / Changelog
 
+## v2.9.16 (2027-01-02)
+
+### 🔊 在线语音依赖升级 / Online speech dependency update
+
+- **edge-tts 升级至 7.4.3**：将 `edge-tts` 从 `7.3.1` 升级至 `7.4.3`（PR #18）。改善长中文/日文无空格文本的切分（改为按标点切分，减少句中停顿），修复提前退出 `stream()` 未立即关闭连接的问题，并使 `X-Timestamp` 请求头不再依赖系统区域设置；空白文本现明确抛出 `NoAudioReceived`。
+  **Upgrade edge-tts to 7.4.3**: Upgraded `edge-tts` from `7.3.1` to `7.4.3` (PR #18). Improves splitting of long Chinese/Japanese text (splits after punctuation to avoid mid-sentence pauses), closes connections promptly when leaving `stream()` early, makes `X-Timestamp` locale-independent, and raises `NoAudioReceived` for blank text.
+- **安全告警评估**：核查 Pillow `CVE-2026-137940`（`ImageMath` 溢出异常，当前上游尚无已发布修复版本）；本项目仅使用 `PIL.Image.open()` 加载本地固定托盘图标，未使用 `ImageMath` 或解析外部图片，因此不受影响。`Flet` / `flet-desktop` 保持 `0.28.3`，`Pillow` 保持 `13.0.0`，无用户数据格式迁移。
+  **Security alert triage**: Reviewed Pillow `CVE-2026-137940` (`ImageMath` overflow exception; no patched release published yet). This app only uses `PIL.Image.open()` on the bundled static tray icon and does not use `ImageMath` or parse untrusted images, so it is unaffected. `Flet` / `flet-desktop` remain pinned to `0.28.3`, `Pillow` remains at `13.0.0`, and no user-data format migration is required.
+
 ## v2.9.15 (2026-12-03)
 
 ### ✨ 缩放细节与列表布局优化 / UI scaling & list layout polish
